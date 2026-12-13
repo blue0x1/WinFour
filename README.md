@@ -9,7 +9,8 @@
 <a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/downloads/blue0x1/winFour/total?label=downloads" alt="Downloads"></a>
 
 Real Windows 10 running directly on a jailbroken PS4 Pro's hardware: <b>not an emulator, not a VM</b>.<br>
-Started from <a href="https://github.com/blue0x1/ps4-multiboot">PS4 Multiboot</a>. It gets the AMD GPU, HDMI sound and 8 CPU cores, and installs by itself.
+Started from <a href="https://github.com/blue0x1/ps4-multiboot">PS4 Multiboot</a>. It gets the AMD GPU, HDMI sound and 8 CPU cores, and installs by itself.<br>
+<b>Experimental:</b> expect bugs, and keep a backup of anything important.
 
 </div>
 
@@ -44,7 +45,7 @@ You also need PS4 Multiboot v1.5.0-beta.10 or later, at least 55 GB free on the 
 
 User **Player**, no password. To start over, delete `windows-disk.img` and `windows-ps4.img`.
 
-## Status
+## Status: experimental
 
 Works: AMD GPU, HDMI sound, 8 cores, USB keyboard, mouse, storage and WiFi dongles.
 
