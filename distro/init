@@ -1,0 +1,530 @@
+#!/bin/busybox sh
+# Copyright (C) 2026 Chokri Hammedi (blue0x1) <https://github.com/blue0x1>
+# winFour: starts UEFI, which starts Windows from the user's own ISO.
+#
+# PS4 Multiboot installs this like any distro and starts it as /sbin/init.
+# HDMI is already on (Multiboot's amdgpu and ps4hdmi). This:
+#   1. finds the Windows ISO on the PS4 drive (/user/home/*.iso or
+#      /user/data/linux/windows/*.iso) or on a USB drive
+#   2. copies its boot files (EFI, boot, bootmgr.efi, sources/boot.wim) into a
+#      FAT32 disk image, kept in /var/lib/ps4-windows for the next start
+#   3. loads UEFI and that image with ps4-uefi-boot, then hands over: the
+#      kernel panics on purpose and its crash path (no device shutdown, so the
+#      picture stays on) jumps into UEFI. Needs crashkernel=32M@512M.
+
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -o remount,rw / 2>/dev/null
+
+LIB=/usr/lib/ps4-windows
+STATE=/var/lib/ps4-windows
+IMG=$STATE/winboot.img
+LOG=$STATE/start.log
+mkdir -p "$STATE" /mnt/ps4 /mnt/usb /mnt/iso /mnt/fat
+
+# The screens are Multiboot's own (fbui): logo, title, progress bar.
+export FBUI_TITLE="winFour" FBUI_NAME="Windows"
+# "Play a game" only while Windows' disk is created (the long wait); no games on other screens
+export FBUI_NOGAMES=1
+UI_IMG=/etc/ps4-distro/logo.rgba
+FBUI=$LIB/fbui
+[ -x "$FBUI" ] || FBUI=""
+busy_pid=""
+
+log() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> "$LOG"; }
+
+# A status screen: "busy" (spinning) until the next one.
+screen() {
+    log "$*"
+    [ -n "$busy_pid" ] && { kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; busy_pid=""; }
+    if [ -n "$FBUI" ]; then
+        "$FBUI" busy "$UI_IMG" "$*" > /dev/null 2>&1 &
+        busy_pid=$!
+    else
+        echo "$*" > /dev/tty0 2>/dev/null
+    fi
+}
+
+fail() {
+    log "error: $*"
+    sync
+    [ -n "$busy_pid" ] && { kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; busy_pid=""; }
+    if [ -n "$FBUI" ] && "$FBUI" fail "$UI_IMG" "$*" "Restart the PS4" > /dev/null 2>&1; then
+        sync
+        reboot -f
+    fi
+    [ -n "$FBUI" ] && "$FBUI" text > /dev/null 2>&1
+    echo "" > /dev/tty0
+    echo "winFour: $*" > /dev/tty0
+    echo "Details: /var/lib/ps4-windows/start.log" > /dev/tty0
+    # A shell on the console for a keyboard, if there is one.
+    setsid cttyhack sh 2>/dev/null
+    while true; do sleep 3600; done
+}
+
+: > "$LOG"
+screen "Starting..."
+
+# Keep the Slim/Pro HDMI bridge on while we work (Multiboot put it here).
+[ -x /usr/local/sbin/ps4hdmi ] && /usr/local/sbin/ps4hdmi > /dev/null 2>&1 &
+
+grep -q '^ *[0-9a-f]*-[0-9a-f]* : Crash kernel' /proc/iomem \
+    || fail "bootargs.txt needs crashkernel=32M@512M (add it to the end of the line)."
+
+# --- the PS4 drive -----------------------------------------------------------
+# Multiboot keeps it unlocked as /dev/mapper/ps4hdd (our own disk is a mapping
+# on it). A read-only loop device on it can be mounted next to that mapping.
+loop=""
+ls -l /dev/mapper >> "$LOG" 2>&1
+if [ -b /dev/mapper/ps4hdd ] && loop="$(losetup -f)" && losetup -r "$loop" /dev/mapper/ps4hdd 2>>"$LOG"; then
+    mount -t ufs -o ro,ufstype=ufs2 "$loop" /mnt/ps4 2>>"$LOG" || log "could not read the PS4 drive"
+else
+    log "PS4 drive not available"
+    loop=""
+fi
+
+# --- updates: a newer windows-ps4-rootfs.tar.xz in /user/home replaces our files
+ARCH=/mnt/ps4/home/windows-ps4-rootfs.tar.xz
+if [ -z "$PS4WIN_UPDATED" ] && [ -f "$ARCH" ]; then
+    a="$(stat -c '%s %Y' "$ARCH")"
+    if [ "$(cat "$STATE/archive" 2>/dev/null)" != "$a" ]; then
+        screen "Updating winFour..."
+        if unxz -c "$ARCH" | tar -x -C / ./sbin/init ./usr/lib/ps4-windows ./bin/busybox ./etc/ps4-distro 2>>"$LOG"; then
+            echo "$a" > "$STATE/archive"
+            sync
+            umount /mnt/ps4 2>/dev/null
+            [ -n "$loop" ] && losetup -d "$loop" 2>/dev/null
+            export PS4WIN_UPDATED=1
+            [ -n "$busy_pid" ] && kill "$busy_pid" 2>/dev/null
+            exec /sbin/init
+        fi
+        log "update failed, going on"
+    fi
+fi
+
+# --- the ISO -------------------------------------------------------------
+ISO=""
+for f in /mnt/ps4/home/*.iso /mnt/ps4/home/*.ISO /mnt/ps4/data/linux/windows/*.iso /mnt/ps4/data/linux/windows/*.ISO; do
+    [ -f "$f" ] && ISO="$f" && break
+done
+if [ -z "$ISO" ]; then
+    # A USB drive: an ISO file on it, or a stick made bootable from the ISO.
+    for dev in $(ls /dev/sd[a-z][0-9]* /dev/sd[a-z] 2>/dev/null); do
+        case "$(readlink -f /sys/class/block/${dev#/dev/}/device 2>/dev/null)" in *usb*) ;; *) continue ;; esac
+        mount -o ro "$dev" /mnt/usb 2>/dev/null || continue
+        for f in /mnt/usb/*.iso /mnt/usb/*.ISO; do
+            [ -f "$f" ] && ISO="$f" && break 2
+        done
+        if [ -f /mnt/usb/efi/boot/bootx64.efi ] && [ -f /mnt/usb/sources/boot.wim ]; then
+            ISO=/mnt/usb
+            break
+        fi
+        umount /mnt/usb
+    done
+fi
+[ -n "$ISO" ] || fail "No Windows ISO found. Copy it to /user/home/ on the PS4 (FTP), or put it on a USB drive."
+log "Windows ISO: $ISO"
+
+# --- the boot files --------------------------------------------------------
+# The big file (boot.wim) is copied through fbui, which fills the bar.
+copy_progress() {
+    if [ -n "$FBUI" ]; then
+        [ -n "$busy_pid" ] && { kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; busy_pid=""; }
+        "$FBUI" progress "$UI_IMG" 0 100 "$(stat -c %s "$1")" "Preparing the Windows boot files (only the first time)" < "$1" > "$2"
+    else
+        cp "$1" "$2"
+    fi
+}
+# MBR with one FAT32 (LBA) partition from sector 2048 to the end. $1 file, $2 sectors.
+le32() { v=$1; for i in 1 2 3 4; do printf "\\$(printf %o $(( v & 255 )))"; v=$(( v >> 8 )); done; }
+write_mbr() {
+    { printf '\200\376\377\377\014\376\377\377'; le32 2048; le32 $(( $2 - 2048 )); } \
+        | dd of="$1" bs=1 seek=446 conv=notrunc 2>/dev/null \
+    && printf '\125\252' | dd of="$1" bs=1 seek=510 conv=notrunc 2>/dev/null
+}
+# windows-boot.wim in /user/home: Setup's own boot.wim instead of the ISO's
+# (one with autounattend.xml inside: an install with no questions)
+BOOTWIM=""
+[ -f /mnt/ps4/home/windows-boot.wim ] && BOOTWIM=/mnt/ps4/home/windows-boot.wim
+# v3: partitioned, with startup.nsh; the answer file's md5: a changed autounattend.xml rebuilds them
+stamp="v3 $(basename "$ISO") $(stat -c %s "$ISO" 2>/dev/null) $(stat -c %s "$BOOTWIM" 2>/dev/null) $(md5sum < "$LIB/autounattend.xml" 2>/dev/null | cut -c1-8)"
+if [ -f "$IMG" ] && [ "$(cat "$STATE/stamp" 2>/dev/null)" = "$stamp" ]; then
+    log "boot files: ready"
+else
+    screen "Preparing the Windows boot files (only the first time)..."
+    rm -f "$IMG" "$STATE/stamp"
+    if [ -d "$ISO" ]; then
+        src="$ISO"
+    else
+        mount -o ro,loop -t udf "$ISO" /mnt/iso 2>>"$LOG" || mount -o ro,loop -t iso9660 "$ISO" /mnt/iso 2>>"$LOG" \
+            || fail "Could not open the ISO."
+        src=/mnt/iso
+    fi
+    # The ISO's names may be upper or lower case.
+    pick() { for n in "$@"; do [ -e "$src/$n" ] && { echo "$n"; return 0; }; done; return 1; }
+    efi="$(pick efi EFI)" || fail "This ISO has no EFI folder (it must be a 64-bit Windows ISO)."
+    boot="$(pick boot BOOT)"
+    mgr="$(pick bootmgr.efi BOOTMGR.EFI)"
+    wim="$(pick sources/boot.wim SOURCES/BOOT.WIM sources/BOOT.WIM)" || fail "This ISO has no sources/boot.wim."
+    kb=$(du -sk "$src/$efi" ${boot:+"$src/$boot"} ${mgr:+"$src/$mgr"} "$src/$wim" | awk '{s += $1} END {print s}')
+    kb=$(( kb + kb / 20 + 65536 ))
+    # A partitioned disk (MBR, one FAT32 partition from 1 MB) like a USB stick:
+    # Windows' boot manager fails (Invalid Parameter) on a bare FAT disk.
+    truncate -s "${kb}K" "$IMG.part" && write_mbr "$IMG.part" $(( kb * 2 )) \
+        && part="$(losetup -f)" && losetup -o 1048576 "$part" "$IMG.part" \
+        && mkdosfs -n WINBOOT "$part" > /dev/null 2>>"$LOG" \
+        && mount -t vfat "$part" /mnt/fat 2>>"$LOG" \
+        || fail "Could not make the boot disk."
+    mkdir -p /mnt/fat/sources
+    cp -r "$src/$efi" /mnt/fat/efi && { [ -z "$boot" ] || cp -r "$src/$boot" /mnt/fat/boot; } \
+        && { [ -z "$mgr" ] || cp "$src/$mgr" /mnt/fat/bootmgr.efi; } \
+        && copy_progress "${BOOTWIM:-$src/$wim}" /mnt/fat/sources/boot.wim \
+        || fail "Could not copy the boot files (is the PS4 drive full?)."
+    # No windows-boot.wim of the user's own: put our autounattend.xml into the
+    # ISO's boot.wim (its Setup image), so Windows installs with no questions.
+    # Only the ISO is needed, no PC. If it fails, Setup just asks as usual.
+    if [ -z "$BOOTWIM" ] && [ -f "$LIB/autounattend.xml" ] && [ -x "$LIB/wim/wimlib-imagex" ]; then
+        wimlib() { "$LIB/wim/ld-linux-x86-64.so.2" --library-path "$LIB/wim" "$LIB/wim/wimlib-imagex" "$@"; }
+        bi="$(wimlib info /mnt/fat/sources/boot.wim 2>>"$LOG" | sed -n 's/^Boot Index: *//p')"
+        case "$bi" in ''|0|*[!0-9]*) bi=2 ;; esac
+        if wimlib update /mnt/fat/sources/boot.wim "$bi" --command="add $LIB/autounattend.xml /autounattend.xml" >> "$LOG" 2>&1; then
+            log "boot.wim: autounattend.xml added to image $bi"
+        else
+            log "boot.wim: could not add autounattend.xml (Setup will ask its questions)"
+        fi
+    fi
+    # UEFI starts \EFI\BOOT\BOOTX64.EFI; make sure that name exists.
+    if [ ! -f /mnt/fat/efi/boot/bootx64.efi ]; then
+        f="$(find /mnt/fat/efi -iname bootx64.efi | head -n 1)"
+        [ -n "$f" ] || fail "This ISO has no bootx64.efi (it must be a 64-bit Windows ISO)."
+        mkdir -p /mnt/fat/efi/boot && cp "$f" /mnt/fat/efi/boot/bootx64.efi
+    fi
+    # If UEFI's boot manager does not start Windows, its Shell runs this.
+    printf 'echo -off\r\necho Starting Windows...\r\nfs0:\r\n\\efi\\boot\\bootx64.efi\r\n' > /mnt/fat/startup.nsh
+    umount /mnt/fat
+    losetup -d "$part"
+    [ "$src" = /mnt/iso ] && umount /mnt/iso
+    mv "$IMG.part" "$IMG" && echo "$stamp" > "$STATE/stamp"
+    sync
+    log "boot files: done ($(( $(stat -c %s "$IMG") / 1048576 )) MB)"
+fi
+# --- Windows' own disk: a file on the PS4 drive ---------------------------
+# /user/home/windows-disk.img, all zeros at first (every block allocated, so
+# its place on the drive never changes). The hypervisor shows it to Windows as
+# a SATA disk, and the ISO as a DVD, and reads and writes them on the drive
+# itself (ps4-vdisk finds their sectors and the drive's key). Size: 64 GB, or
+# the number of GB in /user/home/windows-disk-size.txt.
+DISK=/mnt/ps4/home/windows-disk.img
+VDISK=""
+ps4_mount() {   # $1: ro or rw
+    if [ "$1" = rw ]; then loop="$(losetup -f)" && losetup "$loop" /dev/mapper/ps4hdd 2>>"$LOG"
+    else loop="$(losetup -f)" && losetup -r "$loop" /dev/mapper/ps4hdd 2>>"$LOG"; fi \
+        && mount -t ufs -o "$1",ufstype=ufs2 "$loop" /mnt/ps4 2>>"$LOG"
+}
+ps4_umount() { sync; umount /mnt/ps4 2>/dev/null; losetup -d "$loop" 2>/dev/null; loop=""; }
+if [ -n "$loop" ] && [ ! -f "$DISK" ]; then
+    want=64
+    [ -f /mnt/ps4/home/windows-disk-size.txt ] && want="$(tr -cd 0-9 < /mnt/ps4/home/windows-disk-size.txt)"
+    [ -n "$want" ] || want=64
+    room=$(( $(df -k /mnt/ps4 | awk 'NR == 2 {print $4}') / 1048576 - 16 ))
+    [ "$want" -gt "$room" ] && want=$room
+    [ "$want" -ge 30 ] || fail "The PS4 drive needs 46 GB free for Windows' disk ($(( room + 16 )) GB free)."
+    log "creating $DISK: $want GB"
+    ps4_umount
+    ps4_mount rw || fail "Could not open the PS4 drive for writing."
+    bytes=$(( want * 1073741824 ))
+    msg="Creating Windows' disk on the PS4 drive ($want GB, only the first time)"
+    if [ -n "$FBUI" ]; then
+        [ -n "$busy_pid" ] && { kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; busy_pid=""; }
+        head -c "$bytes" /dev/zero | FBUI_NOGAMES= "$FBUI" progress "$UI_IMG" 0 100 "$bytes" "$msg" > "$DISK.part"
+    else
+        screen "$msg..."
+        head -c "$bytes" /dev/zero > "$DISK.part"
+    fi
+    sync
+    if [ "$(stat -c %s "$DISK.part" 2>/dev/null)" = "$bytes" ]; then
+        mv "$DISK.part" "$DISK"
+    else
+        rm -f "$DISK.part"
+        ps4_umount
+        fail "Could not create Windows' disk on the PS4 drive."
+    fi
+    ps4_umount
+    ps4_mount ro || fail "Could not read the PS4 drive."
+    log "created $DISK"
+fi
+# windows-setup.txt in /user/home: run Setup again (a failed install left a
+# GPT): its GPT sector is cleared once and the file deleted.
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-setup.txt ]; then
+    ps4_umount
+    if ps4_mount rw; then
+        # both GPTs: the first MB and the last MB (UEFI rebuilds the first from the backup at the end)
+        mb=$(( $(stat -c %s "$DISK") / 1048576 ))
+        dd if=/dev/zero of="$DISK" bs=1048576 count=1 conv=notrunc 2>/dev/null \
+            && dd if=/dev/zero of="$DISK" bs=1048576 seek=$((mb - 1)) count=1 conv=notrunc 2>/dev/null \
+            && rm -f /mnt/ps4/home/windows-setup.txt && log "Setup again: disk GPTs cleared ($mb MB disk)"
+        ps4_umount
+    fi
+    ps4_mount ro || fail "Could not read the PS4 drive."
+fi
+# windows-fixamd.txt in /user/home: before Windows starts, put the original AMD
+# display driver (C:\ps4amd\amdkmdag.store.bak) back into the DriverStore, for
+# when a test driver freezes Windows. The test one is kept as amdkmdag.sys.frozen.
+# Log: C:\ps4amd\fixamd.log. Writes only inside windows-disk.img (ps4-winfix).
+ci() {  # a path in $1 with each part after $2 matched without case
+    p="$1"; shift
+    for part in "$@"; do
+        m="$(ls -1 "$p" 2>/dev/null | grep -i -x -F "$part" | head -n 1)"
+        [ -n "$m" ] || return 1
+        p="$p/$m"
+    done
+    echo "$p"
+}
+# the AMD driver's folders in the DriverStore (the name ends in a hash of the INF)
+amd_store() {
+    r="$(ci /mnt/win Windows System32 DriverStore FileRepository)" || return 1
+    ls -1 "$r" | grep -i '^u0382934\.inf_amd64_' | while read -r n; do ci "$r/$n" B381983; done
+}
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-fixamd.txt ]; then
+    screen "Putting the original AMD driver back..."
+    FL=/tmp/fixamd.log
+    : > "$FL"
+    if wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$FL")"; then
+        mkdir -p /mnt/win
+        if mount -t ntfs3 "$wdev" /mnt/win 2>>"$FL" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$FL"; then
+            grep ' /mnt/win ' /proc/mounts >> "$FL"
+            B="$(ci /mnt/win ps4amd amdkmdag.store.bak)"
+            D="$(amd_store | head -n 1)"
+            echo "backup: $B" >> "$FL"; echo "store: $D" >> "$FL"
+            if [ -n "$B" ] && [ -n "$D" ] && [ -f "$D/amdkmdag.sys" ]; then
+                md5sum "$B" "$D/amdkmdag.sys" >> "$FL" 2>&1
+                if cmp -s "$B" "$D/amdkmdag.sys"; then
+                    echo "the DriverStore already has the original driver" >> "$FL"
+                else
+                    cp "$D/amdkmdag.sys" "$D/amdkmdag.sys.frozen" 2>>"$FL"
+                    cp "$B" "$D/amdkmdag.sys.new" 2>>"$FL" && sync && cmp -s "$B" "$D/amdkmdag.sys.new" \
+                        && mv -f "$D/amdkmdag.sys.new" "$D/amdkmdag.sys" 2>>"$FL" \
+                        && echo "original driver put back" >> "$FL" || echo "copy FAILED" >> "$FL"
+                    md5sum "$D/amdkmdag.sys" >> "$FL" 2>&1
+                fi
+            else
+                echo "nothing to put back (no saved AMD driver)" >> "$FL"
+                [ -n "$D" ] && ls -la "$D" >> "$FL" 2>&1
+            fi
+            [ -d "$(dirname "$B")" ] && cp "$FL" "$(dirname "$B")/fixamd.log" 2>/dev/null
+            sync
+            umount /mnt/win 2>>"$FL"
+        else
+            echo "could not mount NTFS" >> "$FL"
+        fi
+        "$LIB/ps4-winfix" -r winfix 2>>"$FL"
+    fi
+    cat "$FL" >> "$LOG"
+    # show the result only when a driver was put back (or that failed)
+    if grep -q -e "original driver put back" -e "FAILED" "$FL"; then
+        screen "AMD driver: $(grep -e "original driver put back" -e "FAILED" "$FL" | tail -n 1 | cut -c1-60)"
+        sleep 5
+    fi
+fi
+# windows-amd-off.txt in /user/home: turn the AMD driver off before Windows
+# starts (amdkmdag.sys renamed to amdkmdag.sys.off), for when it freezes
+# Windows; Windows then uses its basic display driver. Log: start.log.
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-amd-off.txt ]; then
+    if wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
+        mkdir -p /mnt/win
+        if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
+            n=0
+            for D in $(amd_store); do
+                if [ -f "$D/amdkmdag.sys" ] && mv -f "$D/amdkmdag.sys" "$D/amdkmdag.sys.off" 2>>"$LOG"; then
+                    n=$((n + 1)); log "AMD driver off: $D"
+                fi
+            done
+            sync; umount /mnt/win 2>>"$LOG"
+            [ "$n" -gt 0 ] && screen "AMD driver turned off (windows-amd-off.txt)" && sleep 3
+        fi
+        "$LIB/ps4-winfix" -r winfix 2>>"$LOG"
+    fi
+fi
+# C:\ps4 on Windows' disk while Windows is still setting up: install.ps1, which
+# Windows runs once at the end of its setup (C:\Windows\Setup\Scripts\
+# SetupComplete.cmd): HDMI audio, Windows Update settings and, on a PS4 Pro,
+# the AMD GPU driver. That driver is made here from the user's own AMD
+# download, Adrenalin 22.6.1 (the last for this GPU family): any .exe of
+# 485776184 bytes in /user/home. Its amdkmdag.sys gets our PS4 Pro patch and its
+# INF our PS4 IDs and registry settings (amd/inf.awk, amd/reg.txt).
+AMD_EXE_SIZE=485776184 AMD_SYS_MD5=abab9235c550fb5a9bce8c9109ab6a03
+AMD_TEST=""; [ -f /mnt/ps4/home/windows-amd-test.txt ] && AMD_TEST=1
+stage_ps4_files() {
+    # rw: after a crash or a power-off Windows' disk is marked dirty, and ntfs3
+    # writes to it only with force (Windows checks it at its next start)
+    umount /mnt/win 2>>"$LOG"
+    if ! mount -t ntfs3 -o rw,force "$wdev" /mnt/win 2>>"$LOG"; then
+        log "C:\\ps4: Windows' disk cannot be written"
+        mount -t ntfs3 -o ro "$wdev" /mnt/win 2>>"$LOG"
+        return
+    fi
+    W=/mnt/win/ps4
+    mkdir -p "$W" && cp "$LIB/amd/install.ps1" "$LIB/amd/devrestart.exe" "$LIB/amd/ps4gpu-test.cer" "$W/" \
+        || { log "C:\\ps4: copy failed"; return; }
+    sc="$(ci /mnt/win Windows Setup)" && mkdir -p "$sc/Scripts" && cp "$LIB/amd/SetupComplete.cmd" "$sc/Scripts/SetupComplete.cmd"
+    gpu="$(cat /sys/bus/pci/devices/0000:00:01.0/vendor /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null | tr '\n' ' ')"
+    exe=""
+    for f in /mnt/ps4/home/*.exe /mnt/ps4/home/*.EXE; do
+        [ -f "$f" ] && [ "$(stat -L -c %s "$f")" = "$AMD_EXE_SIZE" ] && exe="$f" && break
+    done
+    # windows-amd-test.txt in /user/home: also on the fat and Slim PS4 GPUs
+    # (Liverpool 9920/9922/9923), untested there
+    amd_gpu=""
+    case "$gpu" in
+        "0x1002 0x9924 ") amd_gpu=1 ;;
+        "0x1002 0x9920 "|"0x1002 0x9922 "|"0x1002 0x9923 ") [ -n "$AMD_TEST" ] && amd_gpu=1 && log "AMD driver test on $gpu" ;;
+    esac
+    if [ -z "$amd_gpu" ]; then
+        log "C:\\ps4: no PS4 Pro GPU ($gpu): no AMD driver (windows-amd-test.txt tries it on fat/Slim)"
+    elif [ -z "$exe" ]; then
+        log "C:\\ps4: no AMD Adrenalin 22.6.1 .exe in /user/home: no AMD driver"
+    else
+        screen "Preparing the AMD graphics driver (only the first time)..."
+        rm -rf "$W/amd" "$W/x"
+        s7() { "$LIB/7z/ld-linux-x86-64.so.2" --library-path "$LIB/7z" "$LIB/7z/7z" "$@"; }
+        P=Packages/Drivers/Display/WT6A_INF
+        if s7 x -y -o"$W/x" "$exe" "$P/U0382934.inf" "$P/B381983/*" >> "$LOG" 2>&1 \
+            && mkdir -p "$W/amd" && mv "$W/x/$P/B381983" "$W/amd/B381983" \
+            && awk -v REG="$LIB/amd/reg.txt" -f "$LIB/amd/inf.awk" "$W/x/$P/U0382934.inf" > "$W/amd/U0382934.inf" \
+            && "$LIB/ps4-binpatch" "$W/amd/B381983/amdkmdag.sys" "$LIB/amd/amdkmdag.ps4patch" "$W/amd/amdkmdag.new" \
+            && [ "$(md5sum < "$W/amd/amdkmdag.new" | cut -c1-32)" = "$AMD_SYS_MD5" ] \
+            && mv -f "$W/amd/amdkmdag.new" "$W/amd/B381983/amdkmdag.sys"; then
+            # as in the package that worked: AMD's tools the INF does not install
+            ( cd "$W/amd/B381983" && rm -f atiodcli.exe atiode.exe coinst_21.09.dll doppengine.dll dsemanager.exe )
+            log "C:\\ps4: AMD driver ready ($exe)"
+        else
+            log "C:\\ps4: AMD driver FAILED"; rm -rf "$W/amd"
+        fi
+        rm -rf "$W/x"
+    fi
+    touch "$W/staged"; sync
+    log "C:\\ps4: staged for the end of Windows setup"
+}
+# Windows' own setup (after Setup's restart: "Getting devices ready", the
+# first-start screens) still runs from its disk. Until it is finished,
+# C:\Windows\Setup\State\State.ini has no IMAGE_STATE_COMPLETE: those boots get
+# one CPU and no watchdog too (below). Once finished, setup-done skips the check.
+WIN_IN_SETUP=""
+[ "$(dd if="$DISK" bs=8 skip=64 count=1 2>/dev/null)" = "EFI PART" ] || rm -f "$STATE/setup-done"
+# windows-drivers.txt in /user/home: put C:\ps4 on an already set-up Windows too
+# (then run C:\ps4\install.ps1 there once, as administrator); its log is copied
+# into start.log on every boot while the file is there.
+DRV=""; [ -f /mnt/ps4/home/windows-drivers.txt ] && DRV=1
+if [ -n "$loop" ] && [ -f "$DISK" ] && { [ ! -f "$STATE/setup-done" ] || [ -n "$DRV" ]; } \
+   && [ "$(dd if="$DISK" bs=8 skip=64 count=1 2>/dev/null)" = "EFI PART" ] \
+   && wdev="$("$LIB/ps4-winfix" "$DISK" winchk 2>>"$LOG")"; then
+    mkdir -p /mnt/win
+    if mount -t ntfs3 -o ro "$wdev" /mnt/win 2>>"$LOG"; then
+        S="$(ci /mnt/win Windows Setup State State.ini)"
+        st="$([ -n "$S" ] && tr -d '\000\r' < "$S" | grep -i -o 'IMAGE_STATE_[A-Z_]*' | head -n 1)"
+        log "Windows setup state: ${st:-no State.ini}"
+        case "$st" in
+            IMAGE_STATE_COMPLETE) touch "$STATE/setup-done" ;;
+            IMAGE_STATE_*) WIN_IN_SETUP=1 ;;
+            *) [ -n "$(ci /mnt/win Windows System32)" ] && WIN_IN_SETUP=1 ;;
+        esac
+        il="$(ci /mnt/win ps4 install.log)" && { echo "--- C:\ps4\install.log"; tr -d '\r' < "$il"; } >> "$LOG"
+        { [ -n "$WIN_IN_SETUP" ] || [ -n "$DRV" ]; } && [ -z "$(ci /mnt/win ps4 staged)" ] && stage_ps4_files
+        umount /mnt/win 2>>"$LOG"
+    fi
+    "$LIB/ps4-winfix" -r winchk 2>>"$LOG"
+fi
+if [ -n "$loop" ] && [ -f "$DISK" ]; then
+    screen "Finding Windows' disk on the PS4 drive..."
+    case "$ISO" in /mnt/ps4/*) dvd="$ISO" ;; *) dvd="" ;; esac
+    dd if="$DISK" bs=512 skip=1 count=1 of="$STATE/disk-gpt" 2>/dev/null
+    # Windows installed (its disk has a GPT): no DVD, so UEFI starts it from
+    # the disk at once. windows-dvd.txt in /user/home keeps the DVD.
+    if [ "$(dd if="$STATE/disk-gpt" bs=8 count=1 2>/dev/null)" = "EFI PART" ] && [ ! -f /mnt/ps4/home/windows-dvd.txt ]; then
+        dvd=""
+        log "Windows is installed: no DVD"
+    fi
+    if "$LIB/ps4-vdisk" "$STATE/vdisk.bin" "$DISK" $dvd >> "$LOG" 2>&1; then
+        VDISK="--vdisk $STATE/vdisk.bin"
+    else
+        log "no disks for Windows: ps4-vdisk failed"
+    fi
+fi
+# (read while the PS4 drive is still mounted)
+# Release default: on a PS4 Pro the AMD GPU is shown as a 3D-only GPU and a
+# simple display device owns the screen (F_SPLIT_GPU), which the AMD driver needs.
+HV_FLAGS=0
+[ "$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)" = 0x9924 ] && HV_FLAGS=524288
+case "$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)" in
+    0x9920|0x9922|0x9923) [ -n "$AMD_TEST" ] && HV_FLAGS=524288 ;;
+esac
+# windows-1cpu.txt in /user/home: Windows gets only the first CPU (as before v33)
+[ -f /mnt/ps4/home/windows-1cpu.txt ] && HV_FLAGS=8192 && log "one CPU only"
+# windows-hvflags.txt in /user/home: a number for the hypervisor's test switches
+[ -f /mnt/ps4/home/windows-hvflags.txt ] && HV_FLAGS=$(( $(tr -cd '0-9x' < /mnt/ps4/home/windows-hvflags.txt) + 0 )) && log "hv flags $HV_FLAGS"
+# The hypervisor's status squares (top right) are not drawn (F_NO_DRAW; hv
+# v64 skips them, v63 read the screen back and stayed grey). Windows Setup
+# still shows them (below), and windows-squares.txt in /user/home shows them
+# on every boot, for debugging from a photo.
+if [ -f /mnt/ps4/home/windows-squares.txt ]; then
+    HV_FLAGS=$(( HV_FLAGS & ~262144 )); log "status squares shown"
+else
+    HV_FLAGS=$(( HV_FLAGS | 262144 ))
+fi
+# windows-wifi.txt in /user/home: network name (line 1) and password (line 2) for the PS4's own WiFi
+HV_WIFI_SSID= HV_WIFI_PASS=
+if [ -f /mnt/ps4/home/windows-wifi.txt ]; then
+	HV_WIFI_SSID=$(sed -n 1p /mnt/ps4/home/windows-wifi.txt | tr -d '\r')
+	HV_WIFI_PASS=$(sed -n 2p /mnt/ps4/home/windows-wifi.txt | tr -d '\r')
+	log "WiFi: $HV_WIFI_SSID"
+	dmesg | grep -i -e mwifiex -e mmc -e sdio | tail -40 >> "$LOG" 2>/dev/null
+fi
+# GPU video BIOS (ATOMBIOS) for a Windows AMD driver: save what the PS4 Linux
+# GPU driver found (debugfs copy, else the PCI ROM) plus its BIOS messages
+log "GPU BIOS:"
+dmesg | grep -i -e vbios -e "atom bios" -e "atombios" -e "bios" | grep -i -e amdgpu -e radeon -e drm -e vbios | tail -20 >> "$LOG" 2>/dev/null
+mount -t debugfs none /sys/kernel/debug 2>/dev/null
+for f in /sys/kernel/debug/dri/*/amdgpu_vbios; do
+	[ -f "$f" ] && cat "$f" > "$STATE/vbios.bin" 2>/dev/null && [ -s "$STATE/vbios.bin" ] && log "vbios from $f" && break
+done
+if [ ! -s "$STATE/vbios.bin" ] && [ -e /sys/bus/pci/devices/0000:00:01.0/rom ]; then
+	echo 1 > /sys/bus/pci/devices/0000:00:01.0/rom 2>/dev/null
+	cat /sys/bus/pci/devices/0000:00:01.0/rom > "$STATE/vbios.bin" 2>/dev/null && log "vbios from PCI ROM"
+	echo 0 > /sys/bus/pci/devices/0000:00:01.0/rom 2>/dev/null
+fi
+[ -s "$STATE/vbios.bin" ] && log "vbios $(wc -c < "$STATE/vbios.bin") bytes, sig $(dd if="$STATE/vbios.bin" bs=1 skip=48 count=9 2>/dev/null)" || log "no vbios found"
+umount /mnt/usb /mnt/ps4 2>/dev/null
+[ -n "$loop" ] && losetup -d "$loop" 2>/dev/null
+
+# --- hand over to UEFI -------------------------------------------------------
+screen "Starting Windows..."
+# Once Windows Setup has partitioned its disk (a GPT), UEFI starts Windows from
+# that disk: no RAM disk with Setup any more. (Delete windows-disk.img to start over.)
+ramdisk="$IMG"
+if [ -n "$VDISK" ] && [ "$(dd if="$STATE/disk-gpt" bs=8 count=1 2>/dev/null)" = "EFI PART" ]; then
+    ramdisk=""
+    log "Windows is on its disk: starting it from there"
+fi
+# Until Windows is set up it runs on one CPU with the status squares shown:
+# the flags of the install that worked on 2026-12-11 (with the squares hidden,
+# Setup boots stayed grey). On all CPUs "Getting files ready" crawled.
+#  - no watchdog: it took the busy Setup for a hang (NMI_HARDWARE_FAILURE), and
+#    the driver install at the end of setup (C:\ps4) too
+# After that: all CPUs and the flags as set (squares hidden by default).
+if [ -n "$ramdisk" ] || [ -n "$WIN_IN_SETUP" ]; then
+    HV_FLAGS=$(( (HV_FLAGS | 8192) & ~131072 & ~262144 ))
+    log "Windows Setup: one CPU, no watchdog, squares shown (hv flags $HV_FLAGS)"
+fi
+HV_FLAGS=$HV_FLAGS HV_WIFI_SSID="$HV_WIFI_SSID" HV_WIFI_PASS="$HV_WIFI_PASS" "$LIB/ps4-uefi-boot" --hold $VDISK "$LIB/stub.bin" "$LIB/UniversalPayload.elf" $ramdisk >> "$LOG" 2>&1 \
+    || fail "Could not load UEFI: $(tail -n 1 "$LOG")"
+rm -f "$STATE/vdisk.bin"
+sync
+mount -o remount,ro / 2>/dev/null
+# The last screen stays up (fbui msg draws once and returns) until UEFI paints over it.
+[ -n "$busy_pid" ] && { kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; }
+[ -n "$FBUI" ] && "$FBUI" msg "$UI_IMG" "Starting Windows..." > /dev/null 2>&1
+# Stop the devices' DMA and panic: the kernel's crash path starts UEFI.
+exec "$LIB/ps4-uefi-boot" --handover

@@ -1,0 +1,21 @@
+# build outputs
+edk2/
+out/
+*.o
+*.bin
+*.efi
+*.img
+*.xz
+*.sys
+*.log
+loader/ps4-vdisk
+loader/ps4-uefi-boot
+loader/ps4-winfix
+loader/stub.elf
+loader/stub.lst
+tools/fbui/fbui-static*
+tools/tone/tone.exe
+tools/d3dtest/*.exe
+# signing keys
+*.pfx
+*.key

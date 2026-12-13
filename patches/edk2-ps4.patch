@@ -1,0 +1,1192 @@
+diff --git a/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c b/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c
+index 50ab5fb844c611d20f6b186e0c32dd8d0cf969ca..1872a773d5fb9712ecff3adf2731f2a2fafd3b5b 100644
+--- a/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c
++++ b/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c
+@@ -781,6 +781,8 @@ CoreExitBootServices (
+ {
+   EFI_STATUS  Status;
+ 
++  DEBUG ((DEBUG_ERROR, "PS4: ExitBootServices (Windows kernel next)\n"));
++
+   //
+   // Notify other drivers of their last chance to use boot services
+   // before the memory map is terminated.
+diff --git a/OvmfPkg/Library/AcpiPlatformLib/QemuFwCfgAcpi.c b/OvmfPkg/Library/AcpiPlatformLib/QemuFwCfgAcpi.c
+index d9d0163ffd9f0e193923a363f0f954b000e6abfa..b15af62ef8c526c4647d869aac018822645ba8e5 100644
+--- a/OvmfPkg/Library/AcpiPlatformLib/QemuFwCfgAcpi.c
++++ b/OvmfPkg/Library/AcpiPlatformLib/QemuFwCfgAcpi.c
+@@ -834,6 +834,179 @@ UndoCmdWritePointer (
+ //
+ #define INSTALLED_TABLES_MAX  128
+ 
++
++//
++// PS4 test bench (not for real hardware): make QEMU's ACPI tables look like
++// the PS4's: the PM timer points at port 0x1008 where nothing answers, and the
++// MADT has no I/O APIC, no interrupt overrides and no PC-AT PICs.
++//
++// D: the PS4's own DSDT (dumped from the console), in place of QEMU's
++STATIC CONST UINT8 mPs4Dsdt[] = {
++  0x44, 0x53, 0x44, 0x54, 0x8c, 0x01, 0x00, 0x00, 0x02, 0x2c, 0x53, 0x49, 0x45, 0x20, 0x20, 0x20,
++  0x4f, 0x52, 0x42, 0x49, 0x53, 0x20, 0x20, 0x20, 0x02, 0x10, 0x12, 0x20, 0x49, 0x4e, 0x54, 0x4c,
++  0x11, 0x02, 0x11, 0x20, 0x10, 0x4e, 0x06, 0x5f, 0x50, 0x52, 0x5f, 0x5b, 0x83, 0x0b, 0x43, 0x30,
++  0x30, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5b, 0x83, 0x0b, 0x43, 0x30, 0x30, 0x31, 0x01,
++  0x00, 0x00, 0x00, 0x00, 0x00, 0x5b, 0x83, 0x0b, 0x43, 0x30, 0x30, 0x32, 0x02, 0x00, 0x00, 0x00,
++  0x00, 0x00, 0x5b, 0x83, 0x0b, 0x43, 0x30, 0x30, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5b,
++  0x83, 0x0b, 0x43, 0x30, 0x30, 0x34, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5b, 0x83, 0x0b, 0x43,
++  0x30, 0x30, 0x35, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5b, 0x83, 0x0b, 0x43, 0x30, 0x30, 0x36,
++  0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5b, 0x83, 0x0b, 0x43, 0x30, 0x30, 0x37, 0x07, 0x00, 0x00,
++  0x00, 0x00, 0x00, 0x08, 0x5f, 0x53, 0x30, 0x5f, 0x12, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x08,
++  0x5f, 0x53, 0x33, 0x5f, 0x12, 0x08, 0x04, 0x0a, 0x03, 0x0a, 0x03, 0x00, 0x00, 0x08, 0x5f, 0x53,
++  0x35, 0x5f, 0x12, 0x08, 0x04, 0x0a, 0x05, 0x0a, 0x05, 0x00, 0x00, 0x08, 0x57, 0x4b, 0x53, 0x54,
++  0x12, 0x04, 0x02, 0x00, 0x00, 0x14, 0x18, 0x5f, 0x50, 0x54, 0x53, 0x01, 0x70, 0x00, 0x88, 0x57,
++  0x4b, 0x53, 0x54, 0x00, 0x00, 0x70, 0x00, 0x88, 0x57, 0x4b, 0x53, 0x54, 0x01, 0x00, 0x14, 0x06,
++  0x5f, 0x54, 0x54, 0x53, 0x01, 0x14, 0x0b, 0x5f, 0x57, 0x41, 0x4b, 0x01, 0xa4, 0x57, 0x4b, 0x53,
++  0x54, 0x10, 0x0c, 0x5f, 0x53, 0x49, 0x5f, 0x14, 0x06, 0x5f, 0x53, 0x53, 0x54, 0x01, 0x10, 0x05,
++  0x5f, 0x47, 0x50, 0x45, 0x08, 0x47, 0x49, 0x4e, 0x54, 0x01, 0x10, 0x41, 0x08, 0x5f, 0x53, 0x42,
++  0x5f, 0x14, 0x0c, 0x5f, 0x50, 0x49, 0x43, 0x01, 0x70, 0x68, 0x47, 0x49, 0x4e, 0x54, 0x08, 0x50,
++  0x52, 0x54, 0x30, 0x12, 0x0e, 0x01, 0x12, 0x0b, 0x04, 0x0c, 0xff, 0xff, 0x07, 0x00, 0x00, 0x00,
++  0x0a, 0x13, 0x5b, 0x82, 0x48, 0x05, 0x50, 0x43, 0x49, 0x30, 0x08, 0x5f, 0x48, 0x49, 0x44, 0x0c,
++  0x41, 0xd0, 0x0a, 0x03, 0x08, 0x5f, 0x41, 0x44, 0x52, 0x0c, 0x00, 0x00, 0x18, 0x00, 0x14, 0x08,
++  0x5f, 0x42, 0x42, 0x4e, 0x00, 0xa4, 0x00, 0x14, 0x09, 0x5f, 0x53, 0x54, 0x41, 0x00, 0xa4, 0x0a,
++  0x0b, 0x14, 0x0b, 0x5f, 0x50, 0x52, 0x54, 0x00, 0xa4, 0x50, 0x52, 0x54, 0x30, 0x08, 0x43, 0x52,
++  0x53, 0x30, 0x11, 0x0d, 0x0a, 0x0a, 0x47, 0x01, 0xf8, 0x0c, 0xf8, 0x0c, 0x01, 0x08, 0x79, 0x00,
++  0x14, 0x0b, 0x5f, 0x43, 0x52, 0x53, 0x00, 0xa4, 0x43, 0x52, 0x53, 0x30
++};
++
++STATIC
++VOID
++Ps4BenchPatch (
++  IN OUT EFI_ACPI_DESCRIPTION_HEADER  *Header,
++  IN OUT UINTN                        *TableSize
++  )
++{
++  UINT8   *T;
++  UINT32  Len;
++  UINT32  In;
++  UINT32  Out;
++
++  //
++  // -fw_cfg name=opt/ps4bench,string=TI : T = dead PM timer, I = no I/O APIC
++  //
++  CHAR8                 Opt[8];
++  FIRMWARE_CONFIG_ITEM  Item;
++  UINTN                 OptSize;
++  BOOLEAN               KillTimer;
++  BOOLEAN               KillIoApic;
++  BOOLEAN               RamIoApic;
++  BOOLEAN               NoOverrides;
++  BOOLEAN               NoCmos;
++  BOOLEAN               Ps4Ports;
++  BOOLEAN               Ps4Dsdt;
++
++  KillTimer = KillIoApic = RamIoApic = NoOverrides = NoCmos = Ps4Ports = Ps4Dsdt = FALSE;
++  if (!EFI_ERROR (QemuFwCfgFindFile ("opt/ps4bench", &Item, &OptSize))) {
++    ZeroMem (Opt, sizeof Opt);
++    QemuFwCfgSelectItem (Item);
++    QemuFwCfgReadBytes (MIN (OptSize, sizeof Opt - 1), Opt);
++    for (UINTN K = 0; Opt[K] != 0; K++) {
++      KillTimer  |= (Opt[K] == 'T');
++      KillIoApic |= (Opt[K] == 'I');
++      RamIoApic  |= (Opt[K] == 'R');
++      NoOverrides |= (Opt[K] == 'O');
++      NoCmos      |= (Opt[K] == 'C');
++      Ps4Ports    |= (Opt[K] == 'P');
++      Ps4Dsdt     |= (Opt[K] == 'D');
++    }
++  }
++
++  T = (UINT8 *)Header;
++  if (Header->Signature == SIGNATURE_32 ('F', 'A', 'C', 'P')) {
++    DEBUG ((DEBUG_INFO, "PS4 bench: FACP rev %d len %d bootarch 0x%x\n", T[8], Header->Length, *(UINT16 *)(T + 109)));
++  }
++  if (NoCmos && (Header->Signature == SIGNATURE_32 ('F', 'A', 'C', 'P'))) {
++    *(UINT16 *)(T + 109) |= 0x20;                // CMOS RTC Not Present
++    if (T[8] < 5) {
++      T[8] = 5;
++    }
++  }
++  if (Ps4Dsdt && (Header->Signature == SIGNATURE_32 ('D', 'S', 'D', 'T')) && (Header->Length >= sizeof mPs4Dsdt)) {
++    CopyMem (T, mPs4Dsdt, sizeof mPs4Dsdt);       // checksum already right
++    *TableSize = sizeof mPs4Dsdt;
++    DEBUG ((DEBUG_ERROR, "PS4 bench: PS4 DSDT in place\n"));
++    return;
++  }
++  if (Ps4Ports && (Header->Signature == SIGNATURE_32 ('F', 'A', 'C', 'P'))) {
++    // P: the PS4 FADT's ACPI fixed registers (use with T): PM1a event 0x1000,
++    // PM1a control 0x1004, GPE0 0x1014 (8), no SMI command port, no B blocks
++    *(UINT32 *)(T + 48) = 0;                      // SMI_CMD
++    T[52] = T[53] = 0;                            // ACPI_ENABLE / DISABLE
++    *(UINT32 *)(T + 56) = 0x1000;
++    *(UINT32 *)(T + 60) = 0;
++    *(UINT32 *)(T + 64) = 0x1004;
++    *(UINT32 *)(T + 68) = 0;
++    *(UINT32 *)(T + 72) = 0;
++    *(UINT32 *)(T + 80) = 0x1014;
++    *(UINT32 *)(T + 84) = 0;
++    T[88] = 4; T[89] = 2; T[90] = 0; T[92] = 8; T[93] = 0;
++    if (Header->Length >= 244) {
++      ZeroMem (T + 148, 244 - 148);               // X_ blocks: only the A ones
++      T[148] = 1; T[149] = 32; *(UINT64 *)(T + 152) = 0x1000;
++      T[172] = 1; T[173] = 16; *(UINT64 *)(T + 176) = 0x1004;
++      T[220] = 1; T[221] = 64; *(UINT64 *)(T + 224) = 0x1014;
++    }
++  }
++  if (KillTimer && (Header->Signature == SIGNATURE_32 ('F', 'A', 'C', 'P'))) {
++    *(UINT32 *)(T + 76) = 0x1008;                 // PM_TMR_BLK
++    if (Header->Length >= 220) {
++      T[208] = 1; T[209] = 32;                    // X_PM_TMR_BLK (P zeroes it)
++      *(UINT64 *)(T + 212) = 0x1008;              // X_PM_TMR_BLK address
++    }
++  } else if (NoOverrides && (Header->Signature == SIGNATURE_32 ('A', 'P', 'I', 'C'))) {
++    // O: PS4-like MADT except for the I/O APIC: no overrides, no PC-AT flag
++    *(UINT32 *)(T + 40) = 0;
++    Len = Header->Length;
++    In  = Out = 44;
++    while (In + 2 <= Len && T[In + 1] != 0) {
++      UINT8  ELen = T[In + 1];
++      if (T[In] != 2) {
++        CopyMem (T + Out, T + In, ELen);
++        Out += ELen;
++      }
++      In += ELen;
++    }
++    Header->Length = Out;
++    *TableSize     = Out;
++  } else if (RamIoApic && (Header->Signature == SIGNATURE_32 ('A', 'P', 'I', 'C'))) {
++    //
++    // R: the I/O APIC entry points at a plain RAM page holding a version
++    // register value (24 entries); nothing ever sends an interrupt from it.
++    //
++    EFI_PHYSICAL_ADDRESS  Page = 0xFFFFFFFF;
++    if (!EFI_ERROR (gBS->AllocatePages (AllocateMaxAddress, EfiReservedMemoryType, 1, &Page))) {
++      ZeroMem ((VOID *)(UINTN)Page, EFI_PAGE_SIZE);
++      *(UINT32 *)(UINTN)(Page + 0x10) = 0x00170011;
++      for (In = 44; In + 2 <= Header->Length && T[In + 1] != 0; In += T[In + 1]) {
++        if (T[In] == 1) {
++          *(UINT32 *)(T + In + 4) = (UINT32)Page;
++          DEBUG ((DEBUG_ERROR, "PS4 bench: I/O APIC -> RAM page %lx\n", Page));
++        }
++      }
++    }
++  } else if (KillIoApic && (Header->Signature == SIGNATURE_32 ('A', 'P', 'I', 'C'))) {
++    *(UINT32 *)(T + 40) = 0;                      // flags: no PC-AT PICs
++    Len = Header->Length;
++    In  = Out = 44;
++    while (In + 2 <= Len && T[In + 1] != 0) {
++      UINT8  Type = T[In];
++      UINT8  ELen = T[In + 1];
++      if ((Type != 1) && (Type != 2)) {           // drop I/O APIC, interrupt overrides
++        CopyMem (T + Out, T + In, ELen);
++        Out += ELen;
++      }
++      In += ELen;
++    }
++    Header->Length = Out;
++    *TableSize     = Out;
++  } else {
++    return;
++  }
++  Header->Checksum = 0;
++  Header->Checksum = CalculateCheckSum8 (T, Header->Length);
++  DEBUG ((DEBUG_ERROR, "PS4 bench: patched %-4.4a\n", (CONST CHAR8 *)&Header->Signature));
++}
++
+ /**
+   Process a QEMU_LOADER_ADD_POINTER command in order to see if its target byte
+   array is an ACPI table, and if so, install it.
+@@ -1048,6 +1221,7 @@ Process2ndPassCmdAddPointer (
+     goto RollbackSeenPointer;
+   }
+ 
++  Ps4BenchPatch ((EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)PointerValue, &TableSize);
+   Status = AcpiProtocol->InstallAcpiTable (
+                            AcpiProtocol,
+                            (VOID *)(UINTN)PointerValue,
+diff --git a/OvmfPkg/Library/NestedInterruptTplLib/Tpl.c b/OvmfPkg/Library/NestedInterruptTplLib/Tpl.c
+index d56c12a44529055bcc97f970e48a7f169270c866..7f1d4c55d20418596616406b95156546a8c2bf28 100644
+--- a/OvmfPkg/Library/NestedInterruptTplLib/Tpl.c
++++ b/OvmfPkg/Library/NestedInterruptTplLib/Tpl.c
+@@ -53,7 +53,12 @@ NestedInterruptRaiseTPL (
+   // bootloader are known to do this.
+   //
+   if (InterruptedTPL >= TPL_HIGH_LEVEL) {
+-    DEBUG ((DEBUG_ERROR, "ERROR: Interrupts enabled at TPL_HIGH_LEVEL!\n"));
++    // Windows' boot loader does this on every timer tick: say it once.
++    STATIC BOOLEAN  Reported = FALSE;
++    if (!Reported) {
++      Reported = TRUE;
++      DEBUG ((DEBUG_ERROR, "ERROR: Interrupts enabled at TPL_HIGH_LEVEL!\n"));
++    }
+   }
+ 
+   return InterruptedTPL;
+diff --git a/UefiPayloadPkg/GraphicsOutputDxe/GraphicsOutput.c b/UefiPayloadPkg/GraphicsOutputDxe/GraphicsOutput.c
+index 39ad03fe32c34d4bd234ea350d9b3a697ebba872..7676e1d2caeabafd28875989ea09094ca2445705 100644
+--- a/UefiPayloadPkg/GraphicsOutputDxe/GraphicsOutput.c
++++ b/UefiPayloadPkg/GraphicsOutputDxe/GraphicsOutput.c
+@@ -434,6 +434,16 @@ GraphicsOutputDriverBindingStart (
+               FrameBufferBase = Resources->AddrRangeMin;
+             }
+ 
++            //
++            // PS4: the frame buffer sits inside the VRAM BAR, not at its start.
++            //
++            if ((GraphicsInfo->FrameBufferBase >= Resources->AddrRangeMin) &&
++                (GraphicsInfo->FrameBufferBase + GraphicsInfo->FrameBufferSize <= Resources->AddrRangeMin + Resources->AddrLen))
++            {
++              FrameBufferBase = GraphicsInfo->FrameBufferBase;
++              break;
++            }
++
+             if (DeviceInfo->BarIndex == MAX_UINT8) {
+               if (Resources->AddrRangeMin == GraphicsInfo->FrameBufferBase) {
+                 FrameBufferBase = Resources->AddrRangeMin;
+diff --git a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.c b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.c
+index a4a49da0e9c52fa95b0d5c186e00637bc2002b34..0a554aa3731ddda2aedf6d31366a4d4859d1fa99 100644
+--- a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.c
++++ b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.c
+@@ -277,6 +277,107 @@ PlatformBootManagerBeforeConsole (
+   PlatformConsoleInit ();
+ }
+ 
++//
++// PS4: ps4-uefi-boot passes a disk image (the Windows boot files) in RAM.
++// HOB data: UINT64 Base, UINT64 Size.
++//
++STATIC EFI_GUID  mPs4RamDiskHobGuid = {
++  0x5053342d, 0x5244, 0x4953, { 0x4b, 0x2d, 0x50, 0x53, 0x34, 0x2d, 0x57, 0x31 }
++};
++
++STATIC EFI_DEVICE_PATH_PROTOCOL  *mPs4RamDiskPath;
++
++STATIC
++VOID
++Ps4RegisterRamDisk (
++  VOID
++  )
++{
++  EFI_HOB_GUID_TYPE      *GuidHob;
++  UINT64                 *Data;
++  EFI_RAM_DISK_PROTOCOL  *RamDisk;
++  EFI_STATUS             Status;
++
++  GuidHob = GetFirstGuidHob (&mPs4RamDiskHobGuid);
++  if (GuidHob == NULL) {
++    DEBUG ((DEBUG_INFO, "PS4: no RAM disk\n"));
++    return;
++  }
++
++  Data   = GET_GUID_HOB_DATA (GuidHob);
++  Status = gBS->LocateProtocol (&gEfiRamDiskProtocolGuid, NULL, (VOID **)&RamDisk);
++  if (EFI_ERROR (Status)) {
++    DEBUG ((DEBUG_ERROR, "PS4: no RAM disk protocol: %r\n", Status));
++    return;
++  }
++
++  Status = RamDisk->Register (Data[0], Data[1], &gEfiVirtualDiskGuid, NULL, &mPs4RamDiskPath);
++  DEBUG ((DEBUG_INFO, "PS4: RAM disk %lx +%lx: %r\n", Data[0], Data[1], Status));
++  if (EFI_ERROR (Status)) {
++    mPs4RamDiskPath = NULL;
++  }
++}
++
++STATIC
++VOID
++Ps4BootRamDisk (
++  VOID
++  )
++{
++  EFI_DEVICE_PATH_PROTOCOL      *FilePath;
++  EFI_HANDLE                    *Handles;
++  UINTN                         Count;
++  UINTN                         Index;
++  EFI_DEVICE_PATH_PROTOCOL      *Path;
++  EFI_BOOT_MANAGER_LOAD_OPTION  Option;
++  EFI_STATUS                    Status;
++
++  if (mPs4RamDiskPath == NULL) {
++    return;
++  }
++
++  //
++  // The file system on the RAM disk: its device path starts with the RAM disk's.
++  //
++  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles);
++  if (EFI_ERROR (Status)) {
++    Print (L"PS4: no file systems (%r)\n", Status);
++    return;
++  }
++
++  for (Index = 0; Index < Count; Index++) {
++    Path = DevicePathFromHandle (Handles[Index]);
++    if ((Path == NULL) ||
++        (CompareMem (Path, mPs4RamDiskPath, GetDevicePathSize (mPs4RamDiskPath) - END_DEVICE_PATH_LENGTH) != 0))
++    {
++      continue;
++    }
++
++    FilePath  = FileDevicePath (Handles[Index], EFI_REMOVABLE_MEDIA_FILE_NAME);
++    if (FilePath == NULL) {
++      continue;
++    }
++
++    Print (L"PS4: starting Windows from the RAM disk...\n");
++    Status = EfiBootManagerInitializeLoadOption (&Option, LoadOptionNumberUnassigned, LoadOptionTypeBoot,
++                                                 LOAD_OPTION_ACTIVE, L"Windows (RAM disk)", FilePath, NULL, 0);
++    if (!EFI_ERROR (Status)) {
++      EfiBootManagerBoot (&Option);
++      Print (L"PS4: Windows boot returned: %r\n", Option.Status);
++      EfiBootManagerFreeLoadOption (&Option);
++    }
++
++    FreePool (FilePath);
++    break;
++  }
++
++  if (Index == Count) {
++    Print (L"PS4: no file system on the RAM disk\n");
++  }
++
++  FreePool (Handles);
++}
++
+ /**
+   Do the platform specific action after the console is connected.
+ 
+@@ -308,8 +409,10 @@ PlatformBootManagerAfterConsole (
+     BootLogoEnableLogo ();
+   }
+ 
++  Ps4RegisterRamDisk ();
+   EfiBootManagerConnectAll ();
+   EfiBootManagerRefreshAllBootOption ();
++  Ps4BootRamDisk ();
+ 
+   //
+   // Register UEFI Shell
+diff --git a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.h b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.h
+index 5614aadafb98ffad237f454a615f00185821fa87..bb78764c3627aedafc7f957450b4e52798b63f6d 100644
+--- a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.h
++++ b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManager.h
+@@ -25,7 +25,10 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ #include <Library/HiiLib.h>
+ #include <Library/PrintLib.h>
+ #include <Library/DxeServicesLib.h>
+-#include <Library/BootLogoLib.h>
++#include <Library/BootLogoLib.h>
++#include <Library/HobLib.h>
++#include <Protocol/RamDisk.h>
++#include <Protocol/SimpleFileSystem.h>
+ #include <Protocol/SmmAccess2.h>
+ 
+ typedef struct {
+diff --git a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
+index ff92c952276f2e9839ffabd2657772a165f6becf..cc6dc7566c87bddd8e6f1e4d2616d2f4ff12bbad 100644
+--- a/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
++++ b/UefiPayloadPkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
+@@ -47,10 +47,14 @@
+   HiiLib
+   PrintLib
+   PlatformHookLib
++  HobLib
++  BaseMemoryLib
++  DebugLib
+ 
+ [Guids]
+   gEfiEndOfDxeEventGroupGuid
+   gUefiShellFileGuid
++  gEfiVirtualDiskGuid
+ 
+ [Protocols]
+   gEfiGenericMemTestProtocolGuid  ## CONSUMES
+@@ -61,6 +65,8 @@
+   gEfiSmmAccess2ProtocolGuid
+   gEfiSerialIoProtocolGuid
+   gEfiPciRootBridgeIoProtocolGuid
++  gEfiRamDiskProtocolGuid
++  gEfiSimpleFileSystemProtocolGuid
+ 
+ [Pcd]
+   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut
+diff --git a/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Font.c b/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Font.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d2376b3af96d3d545a37a4d05324d1a92f6f67c
+--- /dev/null
++++ b/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Font.c
+@@ -0,0 +1,106 @@
++/** @file
++  8x19 glyphs for ASCII 0x20-0x7E, from MdeModulePkg GraphicsConsoleDxe LaffStd.c.
++
++  Copyright (c) 2006 - 2008, Intel Corporation. All rights reserved.<BR>
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Base.h>
++
++GLOBAL_REMOVE_IF_UNREFERENCED CONST UINT8  mPs4FbFont[95][19] = {
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x18, 0x3C, 0x3C, 0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x6C, 0x6C, 0x6C, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x6C, 0x6C, 0x6C, 0xFE, 0x6C, 0x6C, 0x6C, 0xFE, 0x6C, 0x6C, 0x6C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x18, 0x18, 0x7C, 0xC6, 0xC6, 0x60, 0x38, 0x0C, 0x06, 0xC6, 0xC6, 0x7C, 0x18, 0x18, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xC6, 0x0C, 0x0C, 0x18, 0x18, 0x30, 0x30, 0x60, 0x60, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x78, 0xCC, 0xCC, 0xCC, 0x78, 0x76, 0xDC, 0xCC, 0xCC, 0xCC, 0xCC, 0x76, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x18, 0x18, 0x18, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x06, 0x0C, 0x0C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x0C, 0x0C, 0x06, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC0, 0x60, 0x60, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x60, 0x60, 0xC0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x6C, 0x38, 0xFE, 0x38, 0x6C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x7E, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x18, 0x30, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x06, 0x06, 0x0C, 0x0C, 0x18, 0x18, 0x30, 0x30, 0x60, 0x60, 0xC0, 0xC0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x38, 0x6C, 0xC6, 0xC6, 0xC6, 0xD6, 0xD6, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x18, 0x38, 0x78, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0x06, 0x06, 0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0xC2, 0xFE, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0x06, 0x06, 0x06, 0x3C, 0x06, 0x06, 0x06, 0x06, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x1C, 0x1C, 0x3C, 0x3C, 0x6C, 0x6C, 0xCC, 0xFE, 0x0C, 0x0C, 0x0C, 0x1E, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFE, 0xC0, 0xC0, 0xC0, 0xC0, 0xFC, 0x06, 0x06, 0x06, 0x06, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x3C, 0x60, 0xC0, 0xC0, 0xC0, 0xFC, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFE, 0xC6, 0x06, 0x06, 0x06, 0x0C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0x7E, 0x06, 0x06, 0x06, 0x06, 0x0C, 0x78, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18, 0x30, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFE, 0x00, 0x00, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0xC0, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0x0C, 0x0C, 0x18, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0xDE, 0xDE, 0xDE, 0xDC, 0xC0, 0xC0, 0x7E, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x10, 0x38, 0x6C, 0xC6, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFC, 0x66, 0x66, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x66, 0x66, 0x66, 0xFC, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x3C, 0x66, 0xC2, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC2, 0x66, 0x3C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xF8, 0x6C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x6C, 0xF8, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFE, 0x66, 0x62, 0x60, 0x68, 0x78, 0x68, 0x60, 0x60, 0x62, 0x66, 0xFE, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFE, 0x66, 0x62, 0x60, 0x64, 0x7C, 0x64, 0x60, 0x60, 0x60, 0x60, 0xF0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x3C, 0x66, 0xC2, 0xC0, 0xC0, 0xC0, 0xDE, 0xC6, 0xC6, 0xC6, 0x66, 0x3C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFC, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0xFC, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x1E, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0xCC, 0xCC, 0x78, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xE6, 0x66, 0x6C, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x6C, 0x66, 0x66, 0xE6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xF0, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x62, 0x66, 0xFE, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xEE, 0xEE, 0xFE, 0xFE, 0xD6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xE6, 0xF6, 0xF6, 0xF6, 0xDE, 0xCE, 0xCE, 0xC6, 0xC6, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFC, 0x66, 0x66, 0x66, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x60, 0xF0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xD6, 0xD6, 0x7C, 0x1C, 0x0E, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFC, 0x66, 0x66, 0x66, 0x66, 0x7C, 0x78, 0x6C, 0x6C, 0x66, 0x66, 0xE6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0x60, 0x38, 0x0C, 0x06, 0x06, 0xC6, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFC, 0xFC, 0xB4, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x78, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x10, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xD6, 0xD6, 0xD6, 0xFE, 0x6C, 0x6C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0x6C, 0x6C, 0x38, 0x6C, 0x6C, 0xC6, 0xC6, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x78, 0x30, 0x30, 0x30, 0x30, 0x30, 0x78, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xFE, 0xC6, 0x86, 0x0C, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0xC2, 0xC6, 0xFE, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x1E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x1E, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xC0, 0xC0, 0x60, 0x60, 0x30, 0x30, 0x18, 0x18, 0x0C, 0x0C, 0x06, 0x06, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xF0, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0xF0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x10, 0x38, 0x6C, 0xC6, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFE, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x30, 0x30, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x0C, 0x0C, 0x7C, 0xCC, 0xCC, 0xCC, 0x76, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xE0, 0x60, 0x60, 0x60, 0x7C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC0, 0xC0, 0xC0, 0xC0, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x1C, 0x0C, 0x0C, 0x0C, 0x3C, 0x6C, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x7E, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xFE, 0xC0, 0xC0, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x1E, 0x33, 0x30, 0x30, 0x30, 0x78, 0x30, 0x30, 0x30, 0x30, 0x30, 0x78, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x76, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x7C, 0x0C, 0xCC, 0x78, 0x00 },
++  { 0x00, 0x00, 0x00, 0xE0, 0x60, 0x60, 0x60, 0x7C, 0x76, 0x66, 0x66, 0x66, 0x66, 0x66, 0xE6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00, 0x38, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x0C, 0x00, 0x1C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x6C, 0x38, 0x00 },
++  { 0x00, 0x00, 0x00, 0xE0, 0x60, 0x60, 0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x6C, 0x66, 0xE6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x38, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xEC, 0xEE, 0xFE, 0xD6, 0xD6, 0xD6, 0xD6, 0xD6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xDC, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xDC, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x7C, 0x60, 0x60, 0xF0, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x76, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x7C, 0x0C, 0x0C, 0x1E, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xDC, 0x66, 0x60, 0x60, 0x60, 0x60, 0x60, 0xF0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0xC6, 0xC0, 0x7C, 0x06, 0x06, 0xC6, 0x7C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x10, 0x30, 0x30, 0x30, 0xFC, 0x30, 0x30, 0x30, 0x30, 0x30, 0x36, 0x1C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x76, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0x78, 0x30, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0xD6, 0xD6, 0xFE, 0xEE, 0x6C, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC6, 0x6C, 0x38, 0x38, 0x6C, 0x6C, 0xC6, 0xC6, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7E, 0x06, 0x0C, 0xF8, 0x00 },
++  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFE, 0x86, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0xFE, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x0E, 0x18, 0x18, 0x18, 0x18, 0x30, 0x18, 0x18, 0x18, 0x18, 0x18, 0x0E, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0xE0, 0x30, 0x30, 0x30, 0x30, 0x18, 0x30, 0x30, 0x30, 0x30, 0x30, 0xE0, 0x00, 0x00, 0x00, 0x00 },
++  { 0x00, 0x00, 0x00, 0x76, 0xDC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
++};
+diff --git a/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.c b/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd5243650fed542b20b29c5ebbeb80e5248c040d
+--- /dev/null
++++ b/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.c
+@@ -0,0 +1,223 @@
++/** @file
++  Serial port library that prints to the PS4 screen.
++
++  The PS4 has no legacy UART reachable here, so debug text goes to the linear
++  framebuffer the kexec stub set up (PcdPs4FbBase, 1920x1080, 32 bpp). The
++  cursor lives in VRAM after the picture, so every module continues the same
++  text. Input always reports "no data".
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Base.h>
++#include <Library/SerialPortLib.h>
++
++#ifndef PS4_FB_TEXT
++#define PS4_FB_TEXT  0
++#endif
++
++#define FB_BASE    0xE1000000ULL    // VRAM BAR + 16 MB; must match the stub
++#define FB_WIDTH   1920
++#define FB_HEIGHT  1080
++#define FB_PITCH   1920             // pixels
++#define SCALE      2
++#define CELL_W     (8 * SCALE)
++#define CELL_H     (19 * SCALE)
++#define COLS       (FB_WIDTH / CELL_W)
++#define ROWS       (FB_HEIGHT / CELL_H)
++#define STATE      ((volatile UINT32 *)(UINTN)(FB_BASE + 0x7F0000))
++#define MAGIC      0x50533446       // "F4SP"
++#define FG         0x00E0E0E0
++#define BG         0x00000000
++
++extern CONST UINT8  mPs4FbFont[95][19];
++
++STATIC
++VOID
++ClearRow (
++  UINT32   Row,
++  BOOLEAN  Marker
++  )
++{
++  volatile UINT32  *P;
++  UINTN            Y;
++  UINTN            X;
++
++  for (Y = Row * CELL_H; Y < (Row + 1) * CELL_H; Y++) {
++    P = (volatile UINT32 *)(UINTN)FB_BASE + Y * FB_PITCH;
++    for (X = 0; X < FB_WIDTH; X++) {
++      // An orange line marks where the text continues after wrapping to the top.
++      P[X] = (Marker && (Y < Row * CELL_H + 4)) ? 0x00FF8000 : BG;
++    }
++  }
++}
++
++STATIC
++VOID
++DrawChar (
++  UINT32  Col,
++  UINT32  Row,
++  UINT8   Ch
++  )
++{
++  CONST UINT8      *G;
++  volatile UINT32  *P;
++  UINTN            Y;
++  UINTN            X;
++  UINT8            Bits;
++
++  if ((Ch < 0x20) || (Ch > 0x7E)) {
++    Ch = '?';
++  }
++
++  G = mPs4FbFont[Ch - 0x20];
++  for (Y = 0; Y < CELL_H; Y++) {
++    Bits = G[Y / SCALE];
++    P    = (volatile UINT32 *)(UINTN)FB_BASE + (Row * CELL_H + Y) * FB_PITCH + Col * CELL_W;
++    for (X = 0; X < CELL_W; X++) {
++      P[X] = (Bits & (0x80 >> (X / SCALE))) ? FG : BG;
++    }
++  }
++}
++
++RETURN_STATUS
++EFIAPI
++SerialPortInitialize (
++  VOID
++  )
++{
++  if (STATE[0] != MAGIC) {
++    STATE[1] = 0;
++    STATE[2] = 0;
++    STATE[0] = MAGIC;
++  }
++
++  return RETURN_SUCCESS;
++}
++
++// Slow the log down (15 ms a line, TSC at 1.594 GHz) so a phone video can
++// read the last lines before a crash turns the PS4 off.
++STATIC
++VOID
++LineDelay (
++  VOID
++  )
++{
++  UINT32  Lo, Hi;
++  UINT64  Start, Now;
++
++  __asm__ __volatile__ ("rdtsc" : "=a" (Lo), "=d" (Hi));
++  Start = ((UINT64)Hi << 32) | Lo;
++  do {
++    __asm__ __volatile__ ("pause; rdtsc" : "=a" (Lo), "=d" (Hi));
++    Now = ((UINT64)Hi << 32) | Lo;
++  } while (Now - Start < 1594ULL * 15000);
++}
++
++UINTN
++EFIAPI
++SerialPortWrite (
++  IN UINT8  *Buffer,
++  IN UINTN  NumberOfBytes
++  )
++{
++  UINTN   I;
++  UINT32  Col;
++  UINT32  Row;
++
++  if (Buffer == NULL) {
++    return 0;
++  }
++
++ #if !PS4_FB_TEXT
++  // Windows starts reliably now: nothing on the screen (no white text, no
++  // orange wrap line, no 15 ms per line). Build with PS4_FB_TEXT=1 for the log.
++  return NumberOfBytes;
++ #endif
++
++  SerialPortInitialize ();
++  Col = STATE[1];
++  Row = STATE[2];
++  if ((Col >= COLS) || (Row >= ROWS)) {
++    Col = 0;
++    Row = 0;
++  }
++
++  for (I = 0; I < NumberOfBytes; I++) {
++    if (Buffer[I] == '\r') {
++      Col = 0;
++      continue;
++    }
++
++    if (Buffer[I] != '\n') {
++      DrawChar (Col, Row, Buffer[I]);
++      Col++;
++    }
++
++    if ((Buffer[I] == '\n') || (Col >= COLS)) {
++      Col = 0;
++      Row = (Row + 1) % ROWS;
++      ClearRow (Row, FALSE);                // the line we write next
++      ClearRow ((Row + 1) % ROWS, TRUE);    // and a marker below it (the newest text is above)
++      if (FALSE) {
++        LineDelay ();   // 15 ms a line, for reading a crash on video
++      }
++    }
++  }
++
++  STATE[1] = Col;
++  STATE[2] = Row;
++  return NumberOfBytes;
++}
++
++UINTN
++EFIAPI
++SerialPortRead (
++  OUT UINT8  *Buffer,
++  IN  UINTN  NumberOfBytes
++  )
++{
++  return 0;
++}
++
++BOOLEAN
++EFIAPI
++SerialPortPoll (
++  VOID
++  )
++{
++  return FALSE;
++}
++
++RETURN_STATUS
++EFIAPI
++SerialPortSetControl (
++  IN UINT32  Control
++  )
++{
++  return RETURN_UNSUPPORTED;
++}
++
++RETURN_STATUS
++EFIAPI
++SerialPortGetControl (
++  OUT UINT32  *Control
++  )
++{
++  *Control = 0;
++  return RETURN_SUCCESS;
++}
++
++RETURN_STATUS
++EFIAPI
++SerialPortSetAttributes (
++  IN OUT UINT64              *BaudRate,
++  IN OUT UINT32              *ReceiveFifoDepth,
++  IN OUT UINT32              *Timeout,
++  IN OUT EFI_PARITY_TYPE     *Parity,
++  IN OUT UINT8               *DataBits,
++  IN OUT EFI_STOP_BITS_TYPE  *StopBits
++  )
++{
++  return RETURN_SUCCESS;
++}
+diff --git a/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.inf b/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.inf
+new file mode 100644
+index 0000000000000000000000000000000000000000..153efd3df255d2d8441db5c92aa1e10150c51fd3
+--- /dev/null
++++ b/UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.inf
+@@ -0,0 +1,20 @@
++## @file
++#  Serial port library that prints debug text on the PS4 screen.
++#
++#  SPDX-License-Identifier: BSD-2-Clause-Patent
++##
++
++[Defines]
++  INF_VERSION                    = 0x00010005
++  BASE_NAME                      = Ps4FbSerialPortLib
++  FILE_GUID                      = 2E4B7C1D-8A90-4F3E-B6D2-71C9A05E3F18
++  MODULE_TYPE                    = BASE
++  VERSION_STRING                 = 1.0
++  LIBRARY_CLASS                  = SerialPortLib
++
++[Sources]
++  Ps4FbSerialPortLib.c
++  Font.c
++
++[Packages]
++  MdePkg/MdePkg.dec
+diff --git a/UefiPayloadPkg/Library/Ps4TscTimerLib/CpuTimerLib.c b/UefiPayloadPkg/Library/Ps4TscTimerLib/CpuTimerLib.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..36807e4cc20c6e88c12ac5a1c48e78557cab7f9a
+--- /dev/null
++++ b/UefiPayloadPkg/Library/Ps4TscTimerLib/CpuTimerLib.c
+@@ -0,0 +1,227 @@
++/** @file
++  CPUID Leaf 0x15 for Core Crystal Clock frequency instance of Timer Library.
++
++  Copyright (c) 2019 Intel Corporation. All rights reserved.<BR>
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++
++**/
++
++#include <Base.h>
++#include <Library/TimerLib.h>
++#include <Library/BaseLib.h>
++#include <Library/PcdLib.h>
++#include <Library/DebugLib.h>
++#include <Register/Cpuid.h>
++
++GUID  mCpuCrystalFrequencyHobGuid = {
++  0xe1ec5ad0, 0x8569, 0x46bd, { 0x8d, 0xcd, 0x3b, 0x9f, 0x6f, 0x45, 0x82, 0x7a }
++};
++
++/**
++  Internal function to retrieves the 64-bit frequency in Hz.
++
++  Internal function to retrieves the 64-bit frequency in Hz.
++
++  @return The frequency in Hz.
++
++**/
++UINT64
++InternalGetPerformanceCounterFrequency (
++  VOID
++  );
++
++/**
++  Stalls the CPU for at least the given number of ticks.
++
++  Stalls the CPU for at least the given number of ticks. It's invoked by
++  MicroSecondDelay() and NanoSecondDelay().
++
++  @param  Delay     A period of time to delay in ticks.
++
++**/
++VOID
++InternalCpuDelay (
++  IN UINT64  Delay
++  )
++{
++  UINT64  Ticks;
++
++  //
++  // The target timer count is calculated here
++  //
++  Ticks = AsmReadTsc () + Delay;
++
++  //
++  // Wait until time out
++  // Timer wrap-arounds are NOT handled correctly by this function.
++  // Thus, this function must be called within 10 years of reset since
++  // Intel guarantees a minimum of 10 years before the TSC wraps.
++  //
++  while (AsmReadTsc () <= Ticks) {
++    CpuPause ();
++  }
++}
++
++/**
++  Stalls the CPU for at least the given number of microseconds.
++
++  Stalls the CPU for the number of microseconds specified by MicroSeconds.
++
++  @param[in]  MicroSeconds  The minimum number of microseconds to delay.
++
++  @return MicroSeconds
++
++**/
++UINTN
++EFIAPI
++MicroSecondDelay (
++  IN UINTN  MicroSeconds
++  )
++{
++  InternalCpuDelay (
++    DivU64x32 (
++      MultU64x64 (
++        MicroSeconds,
++        InternalGetPerformanceCounterFrequency ()
++        ),
++      1000000u
++      )
++    );
++
++  return MicroSeconds;
++}
++
++/**
++  Stalls the CPU for at least the given number of nanoseconds.
++
++  Stalls the CPU for the number of nanoseconds specified by NanoSeconds.
++
++  @param  NanoSeconds The minimum number of nanoseconds to delay.
++
++  @return NanoSeconds
++
++**/
++UINTN
++EFIAPI
++NanoSecondDelay (
++  IN UINTN  NanoSeconds
++  )
++{
++  InternalCpuDelay (
++    DivU64x32 (
++      MultU64x64 (
++        NanoSeconds,
++        InternalGetPerformanceCounterFrequency ()
++        ),
++      1000000000u
++      )
++    );
++
++  return NanoSeconds;
++}
++
++/**
++  Retrieves the current value of a 64-bit free running performance counter.
++
++  Retrieves the current value of a 64-bit free running performance counter. The
++  counter can either count up by 1 or count down by 1. If the physical
++  performance counter counts by a larger increment, then the counter values
++  must be translated. The properties of the counter can be retrieved from
++  GetPerformanceCounterProperties().
++
++  @return The current value of the free running performance counter.
++
++**/
++UINT64
++EFIAPI
++GetPerformanceCounter (
++  VOID
++  )
++{
++  return AsmReadTsc ();
++}
++
++/**
++  Retrieves the 64-bit frequency in Hz and the range of performance counter
++  values.
++
++  If StartValue is not NULL, then the value that the performance counter starts
++  with immediately after is it rolls over is returned in StartValue. If
++  EndValue is not NULL, then the value that the performance counter end with
++  immediately before it rolls over is returned in EndValue. The 64-bit
++  frequency of the performance counter in Hz is always returned. If StartValue
++  is less than EndValue, then the performance counter counts up. If StartValue
++  is greater than EndValue, then the performance counter counts down. For
++  example, a 64-bit free running counter that counts up would have a StartValue
++  of 0 and an EndValue of 0xFFFFFFFFFFFFFFFF. A 24-bit free running counter
++  that counts down would have a StartValue of 0xFFFFFF and an EndValue of 0.
++
++  @param  StartValue  The value the performance counter starts with when it
++                      rolls over.
++  @param  EndValue    The value that the performance counter ends with before
++                      it rolls over.
++
++  @return The frequency in Hz.
++
++**/
++UINT64
++EFIAPI
++GetPerformanceCounterProperties (
++  OUT UINT64  *StartValue   OPTIONAL,
++  OUT UINT64  *EndValue     OPTIONAL
++  )
++{
++  if (StartValue != NULL) {
++    *StartValue = 0;
++  }
++
++  if (EndValue != NULL) {
++    *EndValue = 0xffffffffffffffffULL;
++  }
++
++  return InternalGetPerformanceCounterFrequency ();
++}
++
++/**
++  Converts elapsed ticks of performance counter to time in nanoseconds.
++
++  This function converts the elapsed ticks of running performance counter to
++  time value in unit of nanoseconds.
++
++  @param  Ticks     The number of elapsed ticks of running performance counter.
++
++  @return The elapsed time in nanoseconds.
++
++**/
++UINT64
++EFIAPI
++GetTimeInNanoSecond (
++  IN UINT64  Ticks
++  )
++{
++  UINT64  Frequency;
++  UINT64  NanoSeconds;
++  UINT64  Remainder;
++  INTN    Shift;
++
++  Frequency = GetPerformanceCounterProperties (NULL, NULL);
++
++  //
++  //          Ticks
++  // Time = --------- x 1,000,000,000
++  //        Frequency
++  //
++  NanoSeconds = MultU64x32 (DivU64x64Remainder (Ticks, Frequency, &Remainder), 1000000000u);
++
++  //
++  // Ensure (Remainder * 1,000,000,000) will not overflow 64-bit.
++  // Since 2^29 < 1,000,000,000 = 0x3B9ACA00 < 2^30, Remainder should < 2^(64-30) = 2^34,
++  // i.e. highest bit set in Remainder should <= 33.
++  //
++  Shift        = MAX (0, HighBitSet64 (Remainder) - 33);
++  Remainder    = RShiftU64 (Remainder, (UINTN)Shift);
++  Frequency    = RShiftU64 (Frequency, (UINTN)Shift);
++  NanoSeconds += DivU64x64Remainder (MultU64x32 (Remainder, 1000000000u), Frequency, NULL);
++
++  return NanoSeconds;
++}
+diff --git a/UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscFrequency.c b/UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscFrequency.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f34dc098712df2596750891fb29960faabdca686
+--- /dev/null
++++ b/UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscFrequency.c
+@@ -0,0 +1,28 @@
++/** @file
++  PS4 TSC frequency for the CPU timer library.
++
++  The PS4 (AMD Jaguar) has no CPUID leaf 0x15, no HPET and no ACPI PM timer.
++  Its TSC runs at a fixed 1.594 GHz (Linux calibrates it against the EMC timer).
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include <Base.h>
++
++#define PS4_TSC_FREQUENCY  1593917440ULL
++
++UINT64
++CpuidCoreClockCalculateTscFrequency (
++  VOID
++  )
++{
++  return PS4_TSC_FREQUENCY;
++}
++
++UINT64
++InternalGetPerformanceCounterFrequency (
++  VOID
++  )
++{
++  return PS4_TSC_FREQUENCY;
++}
+diff --git a/UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscTimerLib.inf b/UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscTimerLib.inf
+new file mode 100644
+index 0000000000000000000000000000000000000000..0487bdd691ecd08468eefe80677969a721b40693
+--- /dev/null
++++ b/UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscTimerLib.inf
+@@ -0,0 +1,26 @@
++## @file
++#  TSC timer library for the PS4 (fixed TSC frequency).
++#
++#  SPDX-License-Identifier: BSD-2-Clause-Patent
++##
++
++[Defines]
++  INF_VERSION                    = 0x00010005
++  BASE_NAME                      = Ps4TscTimerLib
++  FILE_GUID                      = 6B8C4E0A-3F1D-4C55-9A2E-5D7F1B0C9E31
++  MODULE_TYPE                    = BASE
++  VERSION_STRING                 = 1.0
++  LIBRARY_CLASS                  = TimerLib
++
++[Sources]
++  CpuTimerLib.c
++  Ps4TscFrequency.c
++
++[Packages]
++  MdePkg/MdePkg.dec
++  UefiCpuPkg/UefiCpuPkg.dec
++
++[LibraryClasses]
++  BaseLib
++  DebugLib
++  PcdLib
+diff --git a/UefiPayloadPkg/Library/ResetSystemLib/ResetSystemLib.c b/UefiPayloadPkg/Library/ResetSystemLib/ResetSystemLib.c
+index f252855cfb2d3d4211b11df93fd1e1b66bc6d90c..7cfdb7872eab3f8c5c4d50286a9e79589f02fdb0 100644
+--- a/UefiPayloadPkg/Library/ResetSystemLib/ResetSystemLib.c
++++ b/UefiPayloadPkg/Library/ResetSystemLib/ResetSystemLib.c
+@@ -40,8 +40,15 @@ ResetSystemLibConstructor (
+   AcpiBoardInfoPtr = (ACPI_BOARD_INFO *)GET_GUID_HOB_DATA (GuidHob);
+   CopyMem (&mAcpiBoardInfo, AcpiBoardInfoPtr, sizeof (ACPI_BOARD_INFO));
+ 
+-  ASSERT (mAcpiBoardInfo.ResetRegAddress != 0);
+-  ASSERT (mAcpiBoardInfo.ResetValue != 0);
++  //
++  // PS4: the FADT has no reset register. Use the PC reset control port; if
++  // the PS4 ignores it, a reset just stops (hold the power button).
++  //
++  if (mAcpiBoardInfo.ResetRegAddress == 0) {
++    mAcpiBoardInfo.ResetRegAddress = 0xCF9;
++    mAcpiBoardInfo.ResetValue      = 0x06;
++  }
++
+   ASSERT (mAcpiBoardInfo.PmGpeEnBase != 0);
+   ASSERT (mAcpiBoardInfo.PmEvtBase != 0);
+   ASSERT (mAcpiBoardInfo.PmCtrlRegBase != 0);
+@@ -64,6 +71,7 @@ ResetCold (
+   VOID
+   )
+ {
++  // PS4: the hypervisor catches this write (0xCF9 = 6) and restarts the PS4.
+   IoWrite8 ((UINTN)mAcpiBoardInfo.ResetRegAddress, mAcpiBoardInfo.ResetValue);
+   CpuDeadLoop ();
+ }
+@@ -81,6 +89,7 @@ ResetWarm (
+   VOID
+   )
+ {
++  // PS4: the hypervisor catches this write (0xCF9 = 6) and restarts the PS4.
+   IoWrite8 ((UINTN)mAcpiBoardInfo.ResetRegAddress, mAcpiBoardInfo.ResetValue);
+   CpuDeadLoop ();
+ }
+@@ -98,6 +107,7 @@ ResetShutdown (
+   VOID
+   )
+ {
++  // PS4: the hypervisor catches SLP_EN below and turns the PS4 off.
+   UINTN  PmCtrlReg;
+ 
+   //
+diff --git a/UefiPayloadPkg/UefiPayloadPkg.dsc b/UefiPayloadPkg/UefiPayloadPkg.dsc
+index e4a8b36e947b5b36a3497a5275783380f44941aa..ec1786e137aa794e4dbd3dd07aa167c50f5c9247 100644
+--- a/UefiPayloadPkg/UefiPayloadPkg.dsc
++++ b/UefiPayloadPkg/UefiPayloadPkg.dsc
+@@ -295,7 +295,7 @@
+   !if $(MULTIPLE_DEBUG_PORT_SUPPORT) == TRUE
+     SerialPortLib|UefiPayloadPkg/Library/BaseSerialPortLibHob/DxeBaseSerialPortLibHob.inf
+   !else
+-    SerialPortLib|MdeModulePkg/Library/BaseSerialPortLib16550/BaseSerialPortLib16550.inf
++    SerialPortLib|UefiPayloadPkg/Library/Ps4FbSerialPortLib/Ps4FbSerialPortLib.inf
+   !endif
+   PlatformHookLib|UefiPayloadPkg/Library/PlatformHookLib/PlatformHookLib.inf
+ !endif
+@@ -383,7 +383,7 @@
+   MicrocodeLib|UefiCpuPkg/Library/MicrocodeLib/MicrocodeLib.inf
+   IoApicLib|PcAtChipsetPkg/Library/BaseIoApicLib/BaseIoApicLib.inf
+ !if $(CPU_TIMER_LIB_ENABLE) == TRUE && $(UNIVERSAL_PAYLOAD) == TRUE
+-  TimerLib|UefiCpuPkg/Library/CpuTimerLib/BaseCpuTimerLib.inf
++  TimerLib|UefiPayloadPkg/Library/Ps4TscTimerLib/Ps4TscTimerLib.inf
+ !else
+   TimerLib|UefiPayloadPkg/Library/AcpiTimerLib/AcpiTimerLib.inf
+ !endif
+@@ -695,7 +695,7 @@
+   !if $(SOURCE_DEBUG_ENABLE)
+     gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x17
+   !else
+-    gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x2F
++    gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x0F    # PS4: asserts print and go on
+   !endif
+ !else
+   !if $(TARGET) == DEBUG
+@@ -800,8 +800,8 @@
+   gEfiMdeModulePkgTokenSpaceGuid.PcdPciDisableBusEnumeration|TRUE
+ 
+ [PcdsDynamicExDefault.IA32, PcdsDynamicExDefault.X64]
+-  gPcAtChipsetPkgTokenSpaceGuid.PcdRtcIndexRegister|$(RTC_INDEX_REGISTER)
+-  gPcAtChipsetPkgTokenSpaceGuid.PcdRtcTargetRegister|$(RTC_TARGET_REGISTER)
++#  gPcAtChipsetPkgTokenSpaceGuid.PcdRtcIndexRegister|$(RTC_INDEX_REGISTER)   # PS4: no CMOS clock
++#  gPcAtChipsetPkgTokenSpaceGuid.PcdRtcTargetRegister|$(RTC_TARGET_REGISTER)
+ 
+   gEfiMdePkgTokenSpaceGuid.PcdUartDefaultBaudRate|$(UART_DEFAULT_BAUD_RATE)
+   gEfiMdePkgTokenSpaceGuid.PcdUartDefaultDataBits|$(UART_DEFAULT_DATA_BITS)
+@@ -953,7 +953,12 @@
+ !if $(DISABLE_RESET_SYSTEM) == FALSE
+   MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
+ !endif
+-  PcAtChipsetPkg/PcatRealTimeClockRuntimeDxe/PcatRealTimeClockRuntimeDxe.inf
++  # PS4: no PC CMOS clock (the clock is in Aeolia); a software clock instead.
++  EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf {
++    <LibraryClasses>
++      RealTimeClockLib|EmbeddedPkg/Library/VirtualRealTimeClockLib/VirtualRealTimeClockLib.inf
++      TimeBaseLib|EmbeddedPkg/Library/TimeBaseLib/TimeBaseLib.inf
++  }
+ !if $(EMU_VARIABLE_ENABLE) == TRUE
+   MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
+ !endif
+diff --git a/UefiPayloadPkg/UefiPayloadPkg.fdf b/UefiPayloadPkg/UefiPayloadPkg.fdf
+index 4264fa9a0e8b6956a3c71feae4ac80de627ffee8..5e79263a1626970cd182e41ec02fd8b3628114ca 100644
+--- a/UefiPayloadPkg/UefiPayloadPkg.fdf
++++ b/UefiPayloadPkg/UefiPayloadPkg.fdf
+@@ -157,7 +157,7 @@ INF MdeModulePkg/Universal/StatusCodeHandler/RuntimeDxe/StatusCodeHandlerRuntime
+ !if "X64" IN "$(ARCH)"
+   INF UefiCpuPkg/CpuDxe/CpuDxe.inf
+   INF MdeModulePkg/Universal/Metronome/Metronome.inf
+-  INF PcAtChipsetPkg/PcatRealTimeClockRuntimeDxe/PcatRealTimeClockRuntimeDxe.inf
++  INF EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf
+ 
+   !if $(CRYPTO_PROTOCOL_SUPPORT) == TRUE
+     !if $(CRYPTO_DRIVER_EXTERNAL_SUPPORT) == FALSE
