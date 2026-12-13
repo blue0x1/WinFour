@@ -5,7 +5,7 @@
 <h1>winFour</h1>
 
 <img src="https://img.shields.io/badge/platform-PS4-003791?logo=playstation&logoColor=white" alt="Platform: PS4">
-<a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/v/release/blue0x1/winFour?include_prereleases&label=release" alt="Release"></a>
+<a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/v/release/blue0x1/winFour?label=release" alt="Release"></a>
 <a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/downloads/blue0x1/winFour/total?label=downloads" alt="Downloads"></a>
 
 Real Windows 10 running directly on a jailbroken PS4 Pro's hardware: <b>not an emulator, not a VM</b>.<br>
