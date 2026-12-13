@@ -449,17 +449,29 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && { [ ! -f "$STATE/setup-done" ] || [ -n "$
     fi
     "$LIB/ps4-winfix" -r winchk 2>>"$LOG"
 fi
-# Transparency effects off at every sign-in (a .cmd in the all-users StartUp
-# folder): the Start menu's blur hangs the AMD GPU and the screen stays black.
-# windows-transparency.txt in /user/home leaves them on.
-if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] && [ ! -f /mnt/ps4/home/windows-transparency.txt ] \
+# Windows' visual effects off at every sign-in ("Adjust for best performance":
+# no transparency, animations or shadows), a .cmd in the all-users StartUp
+# folder: the Start menu's blur hung the AMD GPU and the screen stayed black.
+# windows-effects.txt in /user/home leaves them on.
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] && [ ! -f /mnt/ps4/home/windows-effects.txt ] \
    && wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
     mkdir -p /mnt/win
     if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
         SU="$(ci /mnt/win ProgramData Microsoft Windows "Start Menu" Programs StartUp)"
-        if [ -n "$SU" ] && [ ! -f "$SU/ps4-notransparency.cmd" ]; then
-            printf '@reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f >nul\r\n' \
-                > "$SU/ps4-notransparency.cmd" && log "transparency off at sign-in: $SU"
+        if [ -n "$SU" ]; then
+            rm -f "$SU/ps4-notransparency.cmd"
+            { echo '@echo off'
+              echo 'set K=HKCU\Software\Microsoft\Windows\CurrentVersion'
+              echo 'reg add "%K%\Themes\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f >nul'
+              echo 'reg add "%K%\Explorer\VisualEffects" /v VisualFXSetting /t REG_DWORD /d 2 /f >nul'
+              echo 'reg add "%K%\Explorer\Advanced" /v TaskbarAnimations /t REG_DWORD /d 0 /f >nul'
+              echo 'reg add "%K%\Explorer\Advanced" /v ListviewShadow /t REG_DWORD /d 0 /f >nul'
+              echo 'reg add "%K%\Explorer\Advanced" /v ListviewAlphaSelect /t REG_DWORD /d 0 /f >nul'
+              echo 'reg add "HKCU\Control Panel\Desktop" /v UserPreferencesMask /t REG_BINARY /d 9012038010000000 /f >nul'
+              echo 'reg add "HKCU\Control Panel\Desktop" /v DragFullWindows /t REG_SZ /d 0 /f >nul'
+              echo 'reg add "HKCU\Control Panel\Desktop\WindowMetrics" /v MinAnimate /t REG_SZ /d 0 /f >nul'
+              echo 'reg add "HKCU\Software\Microsoft\Windows\DWM" /v EnableAeroPeek /t REG_DWORD /d 0 /f >nul'
+            } | sed 's/$/\r/' > "$SU/ps4-effects.cmd" && log "visual effects off at sign-in: $SU"
         fi
         sync; umount /mnt/win 2>>"$LOG"
     fi
