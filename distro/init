@@ -449,6 +449,22 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && { [ ! -f "$STATE/setup-done" ] || [ -n "$
     fi
     "$LIB/ps4-winfix" -r winchk 2>>"$LOG"
 fi
+# Transparency effects off at every sign-in (a .cmd in the all-users StartUp
+# folder): the Start menu's blur hangs the AMD GPU and the screen stays black.
+# windows-transparency.txt in /user/home leaves them on.
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] && [ ! -f /mnt/ps4/home/windows-transparency.txt ] \
+   && wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
+    mkdir -p /mnt/win
+    if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
+        SU="$(ci /mnt/win ProgramData Microsoft Windows "Start Menu" Programs StartUp)"
+        if [ -n "$SU" ] && [ ! -f "$SU/ps4-notransparency.cmd" ]; then
+            printf '@reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f >nul\r\n' \
+                > "$SU/ps4-notransparency.cmd" && log "transparency off at sign-in: $SU"
+        fi
+        sync; umount /mnt/win 2>>"$LOG"
+    fi
+    "$LIB/ps4-winfix" -r winfix 2>>"$LOG"
+fi
 if [ -n "$loop" ] && [ -f "$DISK" ]; then
     screen "Finding Windows' disk on the PS4 drive..."
     case "$ISO" in /mnt/ps4/*) dvd="$ISO" ;; *) dvd="" ;; esac
