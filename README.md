@@ -57,7 +57,7 @@ User: **Player**, no password.
 
 To start over, delete `windows-disk.img` and `windows-ps4.img` in `/user/home/`.
 
-## Status: beta
+## Status
 
 Works: AMD GPU, HDMI sound, 8 cores, USB keyboard, mouse and storage, USB WiFi dongles.
 
