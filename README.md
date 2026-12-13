@@ -15,20 +15,11 @@ Started from <a href="https://github.com/blue0x1/ps4-multiboot">PS4 Multiboot</a
 
 ## How it works
 
-The PS4 has no BIOS or UEFI that Windows could boot from, and parts of its hardware are unlike a PC. winFour bridges that:
+1. **Multiboot starts Linux**, which prepares Windows' disk and boot files and, on a PS4 Pro, patches your AMD driver.
+2. **Linux hands the PS4 to a small hypervisor and UEFI**, which start Windows like on a PC.
+3. **The hypervisor only fills in what the PS4 lacks** (ACPI, a clock, a disk controller). The CPU, GPU, RAM and USB are the real hardware.
 
-1. **Multiboot starts Linux** on the jailbroken PS4. Linux turns on the HDMI output and unlocks the PS4's encrypted drive.
-2. **winFour's Linux side prepares everything:** it makes the Windows boot files from your ISO, creates the Windows disk (`windows-disk.img`) on the PS4's own drive, and on a PS4 Pro patches your AMD driver for the PS4 GPU.
-3. **Linux hands the PS4 over** to a small hypervisor and a UEFI firmware (EDK2), which then start Windows like on a PC.
-4. **The hypervisor stays under Windows** and only fills in what the PS4 lacks:
-   - ACPI tables Windows accepts, and the GPU's video BIOS for AMD's driver
-   - a timer and clock Windows expects (PM timer, RTC, I/O APIC)
-   - a virtual SATA disk and DVD, backed by files on the PS4's drive, with the drive's encryption done for Windows
-   - USB, all 8 CPU cores, and keeping HDMI alive after the screen sleeps
-
-   Everything else (CPU, GPU, RAM, USB devices) runs on the real hardware.
-
-**This is not emulation.** The PS4's CPU is an AMD x86-64 chip, like a PC's, so Windows' own code runs on it directly at full speed: nothing is translated. AMD's real driver drives the real GPU. Only a few small things the PS4 lacks (a clock, a timer, a disk controller) are filled in by the hypervisor, which stays out of the way the rest of the time.
+**Not emulation:** the PS4's CPU is x86-64 like a PC's, so Windows runs on it directly at full speed.
 
 ## Download
 
