@@ -37,32 +37,19 @@ You also need PS4 Multiboot v1.5.0-beta.10 or later, at least 55 GB free on the 
 
 ## Install
 
-**Every Windows restart goes through the PS4's own system.** When Windows restarts (Setup does it once or twice), the PS4 restarts by itself back to its home screen; when Windows shuts down, the PS4 turns off. Then jailbreak, send the payload again and choose **Windows** in Multiboot. Windows goes on where it stopped.
+1. Copy the 3 files to `/user/home/` on the PS4 over FTP.
+2. Start Multiboot, choose **Windows** and pick the disk size. Setup runs by itself (small squares on the right are normal).
+3. **Each time Windows restarts, the PS4 goes back to its home screen:** send the payload again and choose **Windows**.
+4. At the first desktop, wait about 6 minutes, then restart. Now it has 8 cores and the GPU.
 
-1. Copy the 3 files above to `/user/home/` on the PS4 over FTP.
-2. Start Multiboot, choose **Windows** and pick the disk size.
-3. Wait. Setup uses 1 CPU core and shows small squares on the right; that's normal. When Setup restarts, the PS4 restarts back to its home screen: send the payload again as above.
-4. At the first desktop, wait about 6 minutes, shut down, and start Windows again (payload, then **Windows**). Now it has 8 cores and the GPU.
-
-User: **Player**, no password.
-
-To start over, delete `windows-disk.img` and `windows-ps4.img` in `/user/home/`.
+User **Player**, no password. To start over, delete `windows-disk.img` and `windows-ps4.img`.
 
 ## Status
 
-Works: AMD GPU, HDMI sound, 8 cores, USB keyboard, mouse and storage, USB WiFi dongles.
-
-**The AMD GPU driver works only on the PS4 Pro for now.** On a fat or Slim PS4, Windows installs and runs, but with Microsoft's basic display driver: no GPU acceleration and no 3D. Those PS4s have a different GPU chip, and we had no fat or Slim to test on. **If you have one and want to help test, please open an issue.**
-
-To try the AMD driver on a fat or Slim PS4 (untested, may freeze Windows):
-
-1. Put an empty file named `windows-amd-test.txt` in `/user/home/`, next to the AMD `.exe`.
-2. Install Windows as usual. On an already installed Windows, also add an empty `windows-drivers.txt`, start Windows once, and run `C:\ps4\install.ps1` as administrator.
-3. If Windows freezes at start, put an empty `windows-amd-off.txt` in `/user/home/`: the next start turns the AMD driver off.
-4. Open an issue with your PS4 model and `C:\ps4\install.log`.
+Works: AMD GPU, HDMI sound, 8 cores, USB keyboard, mouse, storage and WiFi dongles.
 
 Not yet:
-- The AMD GPU driver on fat and Slim PS4s.
+- **AMD GPU on fat and Slim PS4s** (they get Microsoft's basic display driver). To help test, put an empty `windows-amd-test.txt` in `/user/home/` before installing; if Windows then freezes, add `windows-amd-off.txt`. Please open an issue with your PS4 model and `C:\ps4\install.log`.
 - The PS4's own WiFi and Bluetooth. Use a USB WiFi dongle (an RT5370 works).
 
 ## Building
