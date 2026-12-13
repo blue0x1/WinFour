@@ -62,6 +62,12 @@ Not yet:
 
 By Chokri Hammedi ([blue0x1](https://github.com/blue0x1)).
 
+## Support the project
+
+If winFour is useful to you, you can support the project with Bitcoin:
+
+BTC: `bc1qurykr6wjwsajpatrsyhmvutz3xy526jumncm4l`
+
 ## License
 
 GPL-2.0 (see [LICENSE](LICENSE)). The EDK2 changes in `patches/` stay under EDK2's BSD-2-Clause-Patent license, and the ReactOS/Microsoft headers in `gpu-driver/inc/` under theirs.
