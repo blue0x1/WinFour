@@ -332,10 +332,10 @@ fi
 # windows-amd-off.txt in /user/home: turn the AMD driver off before Windows
 # starts (amdkmdag.sys renamed to amdkmdag.sys.off), for when it freezes
 # Windows; Windows then uses its basic display driver. windows-amd-on.txt turns
-# it back on (it wins over -off; it can stay, it only acts while the driver is off). Log: start.log.
+# it back on (-off wins if both are there; -on can stay, it only acts while the driver is off). Log: start.log.
 AMD_SW=""
-[ -f /mnt/ps4/home/windows-amd-off.txt ] && AMD_SW=off
 [ -f /mnt/ps4/home/windows-amd-on.txt ] && AMD_SW=on
+[ -f /mnt/ps4/home/windows-amd-off.txt ] && AMD_SW=off
 if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
     if wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
         mkdir -p /mnt/win
