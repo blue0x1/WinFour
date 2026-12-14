@@ -433,8 +433,16 @@ static void udelay(u64 us);
  * mailbox (00:14.6 BAR5 + 0x2C000), doorbell in the glue (00:14.4 BAR4 + 0x184804).
  * Windows never sees 14.4-14.6, so their BARs are still where Linux put them. */
 static u32 icc_sent;
+/* v71: Baikal southbridge (later Slims and Pros, CUH-21xx+/71xx+): its glue is 14.4 BAR2
+ * (BAR4 is the chip ID), its ICC and MSI registers sit elsewhere, and each MSI needs an ack.
+ * So no glue, ICC or real xHCI MSI there: usb_poll() delivers the interrupts (as F_BENCH_NOMSI). */
+static int baikal;
+static u32 sb_ids;              /* row 59: 14.7's device ID | 14.4's << 16 */
+#define NOMSI ((flags & F_BENCH_NOMSI) || baikal)
 static void icc_power(int restart)
 {
+	if (baikal)
+		return;
 	u64 spm = bar_of(0x14, 6, 5), g = bar_of(0x14, 4, 4);
 	if (!spm || !g)
 		return;
@@ -672,7 +680,7 @@ static int hm_take(int *v)
 }
 static void hdmi_poll(void)
 {
-	if (hm_skip || (flags & F_NO_MARKS) || icc_sent)
+	if (hm_skip || baikal || (flags & F_NO_MARKS) || icc_sent)
 		return;
 	u64 now = rdtsc();
 	if (now - hm_gate < tsc_hz / 100)       /* at most every 10 ms: this runs on every BSP exit */
@@ -1974,7 +1982,7 @@ static void msi_sync(void)
 	u32 ctl = cfg_real_rd(msi_cap + 2, 2);
 	u32 lo = cfg_real_rd(msi_cap + 4, 4);
 	u32 data = cfg_real_rd(msi_cap + ((ctl & 0x80) ? 12 : 8), 2);
-	if (!(usb_flags & 1) && (flags & F_BENCH_NOMSI)) {     /* bench: Windows' enable kept in msi_en_sh, the real one off */
+	if (!(usb_flags & 1) && NOMSI) {     /* bench: Windows' enable kept in msi_en_sh, the real one off */
 		if (ctl & 1)
 			cfg_real_wr(msi_cap + 2, 2, ctl & ~1u);
 		if (msi_en_sh && lo) {
@@ -2055,7 +2063,7 @@ static void cfg_write(u32 off, int w, u32 v)
 		}
 		return;
 	}
-	if ((flags & F_BENCH_NOMSI) && msi_cap && off <= msi_cap + 2 && off + w > msi_cap + 2)
+	if (NOMSI && msi_cap && off <= msi_cap + 2 && off + w > msi_cap + 2)
 		msi_en_sh = (v >> ((msi_cap + 2 - off) * 8)) & 1;
 	if (vd_pm_guard() && off <= pm_cap + 4 && off + w > pm_cap + 4) {
 		/* D3 would switch off the whole function, the drive's AHCI (BAR2) too:
@@ -2663,19 +2671,25 @@ static void sb_prepare(void)
 		}
 	} else {
 		u32 glue_id = pci_rd32(0x14, 4, 0), usb_id = pci_rd32(0x14, 7, 0);
-		if (glue_id != 0x90CC104D && glue_id != 0x90A1104D)
-			return;                 /* not an Aeolia/Belize PS4 (Baikal needs acks) */
-		if (usb_id == 0x90CF104D || usb_id == 0x90A4104D) {
+		sb_ids = usb_id >> 16 | (glue_id & 0xFFFF0000u);
+		if (glue_id == 0x90DB104D && usb_id == 0x90DE104D)
+			baikal = 1;     /* same xHCI layout as Belize (BAR0/4 USB, BAR2 the HDD's AHCI) */
+		else if (glue_id != 0x90CC104D && glue_id != 0x90A1104D)
+			return;                 /* not an Aeolia/Belize/Baikal PS4 */
+		if (usb_id == 0x90CF104D || usb_id == 0x90A4104D || baikal) {
 			usb_dev = 0x14;
 			usb_fn = 7;
 		}
 		if (!(flags & F_KEEP_SB)) {
-			u32 lo = pci_rd32(0x14, 4, 0x20), hi = pci_rd32(0x14, 4, 0x24);
-			glue = (u64)hi << 32 | (lo & ~0xFu);
-			if (glue) {
-				usb_flags |= 1;
+			if (!baikal) {
+				u32 lo = pci_rd32(0x14, 4, 0x20), hi = pci_rd32(0x14, 4, 0x24);
+				glue = (u64)hi << 32 | (lo & ~0xFu);
+			}
+			if (glue || baikal) {
+				if (glue)
+					usb_flags |= 1;
 				sb_hide = 1;
-				if (((flags & (F_SD_PROBE | F_SD_WIN)) || wf_cfg) && (pci_rd32(0x14, 3, 0) & 0xFFFF) == 0x104D) {      /* the SD host: the WiFi chip */
+				if (glue && ((flags & (F_SD_PROBE | F_SD_WIN)) || wf_cfg) && (pci_rd32(0x14, 3, 0) & 0xFFFF) == 0x104D) {      /* the SD host: the WiFi chip */
 					u32 b = pci_rd32(0x14, 3, 0x10);       /* 64-bit memory BAR on the PS4 */
 					u32 bh = (b & 6) == 4 ? pci_rd32(0x14, 3, 0x14) : 0;
 					if (!(b & 1) && !bh && (b & ~0xFFFu) && (b & ~0xFFFu) < 0xFC000000u) {
@@ -2695,12 +2709,12 @@ static void sb_prepare(void)
 							sb_alias[d] |= 1u << f;
 							sb_aliases++;
 						}
-				for (u32 i = 0; i < 8; i++) {
+				for (u32 i = 0; glue && i < 8; i++) {
 					GLUE_MSI(0x4C + (i << 2)) = 0;
 					GLUE_MSI(0xAC + (i << 2)) = 0;
 					GLUE_MSI(0x8C + (i << 2)) = 0;
 				}
-				for (u32 i = 0; i < 0xFC; i += 4)
+				for (u32 i = 0; glue && i < 0xFC; i += 4)
 					GLUE_MSI(0x100 + i) = 0;
 			}
 			for (u32 f = 0; f < 9; f++)
@@ -3092,6 +3106,7 @@ static void show_counters(void)
 		/* AP start: trampoline page | first failed AP's progress (0x80 | 0 none, 1 real, 2 32-bit, 3 long) << 8
 		   | ICR never accepted << 16 | pages that did not hold a write << 24 */
 		mark_bits(54, (u32)(tramp_pa >> 12) | (smp_prog & 0xFF) << 8 | (smp_bc_count & 0xFF) << 16 | (smp_bc_id & 0xFF) << 24);
+		mark_bits(59, sb_ids);    /* southbridge: 14.7 ID (90a4 Aeolia, 90cf Belize, 90de Baikal) | 14.4 ID << 16 */
 		mark_bits(58, PC(0)->apic_id | (u32)apic_ids[0] << 8 | (u32)apic_ids[1] << 16 | (u32)apic_ids[2] << 24);   /* our APIC ID, the MADT's first three */
 		if (wf_cfg)
 			mark_bits(55, (e1k_mmios & 0xFFFF) | (e1k_last_off >> 2 & 0xFFFF) << 16);   /* e1000 register accesses | last register / 4 */
@@ -3374,7 +3389,7 @@ static void usb_poll(void)
 	last = now;
 	/* Windows switched the controller off (D1-D3; it stays in D0 for the drive)
 	   or took its MSI back (shutdown): its interrupt is gone, no kicks into it */
-	if (pm_shadow || (msi_cap && !((flags & F_BENCH_NOMSI) ? msi_en_sh : cfg_real_rd(msi_cap + 2, 2) & 1))) {
+	if (pm_shadow || (msi_cap && !(NOMSI ? msi_en_sh : cfg_real_rd(msi_cap + 2, 2) & 1))) {
 		ip_t0 = 0;
 		usb_offkicks++;
 		return;
