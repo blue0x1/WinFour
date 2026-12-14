@@ -17,7 +17,7 @@ BEGIN { while ((getline l < REG) > 0) { sub(/\r$/, "", l); if (l != "") reg[++nr
     if (line == "CatalogFile=U0382934.CAT") { printf "CatalogFile=ps4amd.cat\r\n"; next }
     print
     if (line == "\"%AMD130F.1%\" = ati2mtag_Kaveri_Desktop, PCI\\VEN_1002&DEV_130F&REV_00") {
-        printf "\"%%PS4GPU.1%%\" = ati2mtag_Kaveri_Desktop, PCI\\VEN_1002&DEV_9924&REV_11\r\n"
+        printf "\"%%PS4GPU.1%%\" = ati2mtag_Kaveri_Desktop, PCI\\VEN_1002&DEV_9924\r\n"
         printf "\"%%PS4GPU.2%%\" = ati2mtag_Kaveri_Desktop, PCI\\VEN_1002&DEV_9920\r\n"
         printf "\"%%PS4GPU.2%%\" = ati2mtag_Kaveri_Desktop, PCI\\VEN_1002&DEV_9922\r\n"
         printf "\"%%PS4GPU.3%%\" = ati2mtag_Kaveri_Desktop, PCI\\VEN_1002&DEV_9923\r\n"

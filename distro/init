@@ -331,19 +331,31 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-fixamd.txt ]; 
 fi
 # windows-amd-off.txt in /user/home: turn the AMD driver off before Windows
 # starts (amdkmdag.sys renamed to amdkmdag.sys.off), for when it freezes
-# Windows; Windows then uses its basic display driver. Log: start.log.
-if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-amd-off.txt ]; then
+# Windows; Windows then uses its basic display driver. windows-amd-on.txt turns
+# it back on (it wins over -off; it can stay, it only acts while the driver is off). Log: start.log.
+AMD_SW=""
+[ -f /mnt/ps4/home/windows-amd-off.txt ] && AMD_SW=off
+[ -f /mnt/ps4/home/windows-amd-on.txt ] && AMD_SW=on
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
     if wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
         mkdir -p /mnt/win
         if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
             n=0
             for D in $(amd_store); do
-                if [ -f "$D/amdkmdag.sys" ] && mv -f "$D/amdkmdag.sys" "$D/amdkmdag.sys.off" 2>>"$LOG"; then
-                    n=$((n + 1)); log "AMD driver off: $D"
+                if [ "$AMD_SW" = off ]; then
+                    if [ -f "$D/amdkmdag.sys" ] && mv -f "$D/amdkmdag.sys" "$D/amdkmdag.sys.off" 2>>"$LOG"; then
+                        n=$((n + 1)); log "AMD driver off: $D"
+                    fi
+                elif [ -f "$D/amdkmdag.sys.off" ] && [ ! -f "$D/amdkmdag.sys" ] && mv -f "$D/amdkmdag.sys.off" "$D/amdkmdag.sys" 2>>"$LOG"; then
+                    n=$((n + 1)); log "AMD driver on: $D"
                 fi
             done
             sync; umount /mnt/win 2>>"$LOG"
-            [ "$n" -gt 0 ] && screen "AMD driver turned off (windows-amd-off.txt)" && sleep 3
+            if [ "$AMD_SW" = on ]; then
+                [ "$n" -gt 0 ] && screen "AMD driver turned back on (windows-amd-on.txt)" && sleep 3
+            else
+                [ "$n" -gt 0 ] && screen "AMD driver turned off (windows-amd-off.txt)" && sleep 3
+            fi
         fi
         "$LIB/ps4-winfix" -r winfix 2>>"$LOG"
     fi
