@@ -453,12 +453,24 @@ fi
 # no transparency, animations or shadows), a .cmd in the all-users StartUp
 # folder: the Start menu's blur hung the AMD GPU and the screen stayed black.
 # windows-effects.txt in /user/home leaves them on.
-if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] && [ ! -f /mnt/ps4/home/windows-effects.txt ] \
+# USB selective suspend off at every sign-in too (ps4-usbpower.cmd): a USB
+# controller or hub that Windows powers down lost the keyboard and mouse after
+# about 10 minutes. windows-usbpower.txt leaves Windows' default.
+if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] \
+   && { [ ! -f /mnt/ps4/home/windows-effects.txt ] || [ ! -f /mnt/ps4/home/windows-usbpower.txt ]; } \
    && wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
     mkdir -p /mnt/win
     if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
         SU="$(ci /mnt/win ProgramData Microsoft Windows "Start Menu" Programs StartUp)"
-        if [ -n "$SU" ]; then
+        if [ -n "$SU" ] && [ ! -f /mnt/ps4/home/windows-usbpower.txt ]; then
+            # USB selective suspend (subgroup 2a737441, setting 48e6b7a6) off, AC and DC
+            { echo '@echo off'
+              echo 'powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >nul'
+              echo 'powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >nul'
+              echo 'powercfg /setactive SCHEME_CURRENT >nul'
+            } | sed 's/$/\r/' > "$SU/ps4-usbpower.cmd" && log "USB selective suspend off at sign-in: $SU"
+        fi
+        if [ -n "$SU" ] && [ ! -f /mnt/ps4/home/windows-effects.txt ]; then
             rm -f "$SU/ps4-notransparency.cmd"
             { echo '@echo off'
               echo 'set K=HKCU\Software\Microsoft\Windows\CurrentVersion'

@@ -23,6 +23,23 @@ Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Enum\PCI' | Where-Object PSChildNa
   }
 & "$d\devrestart.exe" DEV_9921 2>&1 | ForEach-Object { L "devrestart DEV_9921: $_" }
 
+# USB: Windows must not power down the USB controller, hubs or devices (the
+# keyboard and mouse were lost after about 10 minutes): selective suspend off
+# in every power plan, and "Allow the computer to turn off this device" off.
+$usbs = '2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+powercfg /list | Select-String -Pattern '([0-9a-f-]{36})' | ForEach-Object {
+    $g = $_.Matches[0].Value
+    powercfg /setacvalueindex $g $usbs.Split(' ')[0] $usbs.Split(' ')[1] 0
+    powercfg /setdcvalueindex $g $usbs.Split(' ')[0] $usbs.Split(' ')[1] 0
+}
+powercfg /setactive SCHEME_CURRENT
+New-Item 'HKLM:\SYSTEM\CurrentControlSet\Services\USB' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\USB' -Name DisableSelectiveSuspend -Value 1 -Type DWord
+Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue |
+  Where-Object { $_.InstanceName -match '^(USB|PCI\\VEN_104D)' } |
+  ForEach-Object { Set-CimInstance -InputObject $_ -Property @{ Enable = $false } -ErrorAction SilentlyContinue; L "USB power off: $($_.InstanceName)" }
+L 'USB selective suspend off'
+
 $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 New-Item "$wu\AU" -Force | Out-Null
 Set-ItemProperty "$wu\AU" -Name NoAutoUpdate -Value 1 -Type DWord
