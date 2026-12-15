@@ -457,11 +457,12 @@ fi
 # controller or hub that Windows powers down lost the keyboard and mouse after
 # about 10 minutes. windows-usbpower.txt leaves Windows' default.
 if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] \
-   && { [ ! -f /mnt/ps4/home/windows-effects.txt ] || [ ! -f /mnt/ps4/home/windows-usbpower.txt ]; } \
    && wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
     mkdir -p /mnt/win
     if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
         SU="$(ci /mnt/win ProgramData Microsoft Windows "Start Menu" Programs StartUp)"
+        [ -n "$SU" ] && [ -f /mnt/ps4/home/windows-usbpower.txt ] && rm -f "$SU/ps4-usbpower.cmd"
+        [ -n "$SU" ] && [ -f /mnt/ps4/home/windows-effects.txt ] && rm -f "$SU/ps4-effects.cmd"
         if [ -n "$SU" ] && [ ! -f /mnt/ps4/home/windows-usbpower.txt ]; then
             # USB selective suspend (subgroup 2a737441, setting 48e6b7a6) off, AC and DC
             { echo '@echo off'
