@@ -286,9 +286,10 @@ static void load_disk(const char *path, uint64_t dst, size_t *len_out)
  */
 static void quiesce(void)
 {
-	/* USB last: the PS4 kernel oopses while freeing its IRQs (ps4sb_free_irqs),
+	/* sky2 is the Aeolia/Belize network, mts the Baikal one (same receive ring problem).
+	 * USB last: the PS4 kernel oopses while freeing its IRQs (ps4sb_free_irqs),
 	 * and with panic_on_oops set (go_panic) that oops is the handover */
-	static const char *drivers[] = { "sky2", "sdhci-pci", "xhci_aeolia" };
+	static const char *drivers[] = { "sky2", "mts", "sdhci-pci", "xhci_aeolia" };
 	for (unsigned i = 0; i < sizeof drivers / sizeof *drivers; i++) {
 		char dir[160];
 		snprintf(dir, sizeof dir, "/sys/bus/pci/drivers/%s", drivers[i]);
