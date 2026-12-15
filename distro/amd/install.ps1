@@ -40,6 +40,12 @@ Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction
   ForEach-Object { Set-CimInstance -InputObject $_ -Property @{ Enable = $false } -ErrorAction SilentlyContinue; L "USB power off: $($_.InstanceName)" }
 L 'USB selective suspend off'
 
+# The sign-in screen's acrylic blur (LogonUI) off for every user: the AMD GPU
+# hung on the Start menu's blur, and LogonUI was named in the TDR dumps.
+New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Name DisableAcrylicBackgroundOnLogon -Value 1 -Type DWord
+L 'sign-in screen blur off'
+
 $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 New-Item "$wu\AU" -Force | Out-Null
 Set-ItemProperty "$wu\AU" -Name NoAutoUpdate -Value 1 -Type DWord
