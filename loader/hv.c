@@ -2809,8 +2809,10 @@ static void usb_hide(void)
  * 0, so the xHCI's rings stay below 4 GB (the southbridge's DMA is 31-bit).
  */
 static u64 npt_pd_pool[2][512] __attribute__((aligned(4096)));
-static u64 npt_pt_bar[512] __attribute__((aligned(4096)));
-static u64 *bar_slot, bar_slot_old, xmap;
+/* v72: two 2 MB slots, for a BAR0 of up to 4 MB (Baikal's xHCI BAR0 is 4 MB;
+ * Aeolia and Belize use one slot) */
+static u64 npt_pt_bar[2][512] __attribute__((aligned(4096)));
+static u64 *bar_slot[2], bar_slot_old[2], xmap;
 static int pd_pool_used;
 
 static u64 *npt_pd_for(u64 g)
@@ -2829,33 +2831,42 @@ static u64 *npt_pd_for(u64 g)
 
 static void npt_bar_map(u64 g)
 {
-	if (bar_slot) {                 /* the old place: as it was */
-		*bar_slot = bar_slot_old;
-		bar_slot = 0;
-		xpage = xmap = 0;
-	}
+	for (int k = 0; k < 2; k++)
+		if (bar_slot[k]) {      /* the old place: as it was */
+			*bar_slot[k] = bar_slot_old[k];
+			bar_slot[k] = 0;
+		}
+	xpage = xmap = 0;
+	u32 slots = bar_size > (2UL << 20) ? 2 : 1;
 	u64 *pd;
-	if (g >= (1024UL << 30) || (g & (bar_size - 1)) || bar_size > (2UL << 20) || !(pd = npt_pd_for(g))) {
+	if (g >= (1024UL << 30) || (g & (bar_size - 1)) || bar_size > (4UL << 20) || !(pd = npt_pd_for(g))) {
 		usb_misc |= 1u << 15;   /* could not follow */
 		return;
 	}
-	bar_slot = &pd[(g >> 21) & 511];
-	bar_slot_old = *bar_slot;
-	if (bar_slot_old & 0x80)
-		for (u64 i = 0; i < 512; i++)
-			npt_pt_bar[i] = ((bar_slot_old & ~0x1FFFFFUL) + (i << 12)) | 7;
-	else
-		for (u64 i = 0; i < 512; i++)
-			npt_pt_bar[i] = ((u64 *)(bar_slot_old & ~0xFFFUL))[i];
-	u64 first = (g >> 12) & 511;
-	for (u64 i = 0; i < bar_size >> 12; i++)
-		npt_pt_bar[first + i] = (xbar + (i << 12)) | 7;
+	for (u32 k = 0; k < slots; k++) {       /* a 4 MB BAR is 4 MB aligned: both slots in this PD */
+		u64 gk = g + ((u64)k << 21);
+		u64 *pt = npt_pt_bar[k];
+		bar_slot[k] = &pd[(gk >> 21) & 511];
+		bar_slot_old[k] = *bar_slot[k];
+		if (bar_slot_old[k] & 0x80)
+			for (u64 i = 0; i < 512; i++)
+				pt[i] = ((bar_slot_old[k] & ~0x1FFFFFUL) + (i << 12)) | 7;
+		else
+			for (u64 i = 0; i < 512; i++)
+				pt[i] = ((u64 *)(bar_slot_old[k] & ~0xFFFUL))[i];
+		u64 first = (gk >> 12) & 511, n = (bar_size >> 12) - ((u64)k << 9);
+		if (n > 512 - first)
+			n = 512 - first;
+		for (u64 i = 0; i < n; i++)
+			pt[first + i] = (xbar + ((u64)k << 21) + (i << 12)) | 7;
+	}
 	xmap = g;
 	if (usb_misc & (1u << 14)) {    /* AC64 set (not on the PS4's, a bench one): its page trapped to clear it */
-		npt_pt_bar[first] = 0;
+		npt_pt_bar[0][(g >> 12) & 511] = 0;
 		xpage = g;
 	}
-	*bar_slot = (u64)npt_pt_bar | 7;
+	for (u32 k = 0; k < slots; k++)
+		*bar_slot[k] = (u64)npt_pt_bar[k] | 7;
 	va_retrap();
 	e1k_retrap();
 	__asm__ volatile("mfence" ::: "memory");
