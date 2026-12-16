@@ -350,6 +350,9 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
                     n=$((n + 1)); log "AMD driver on: $D"
                 fi
             done
+            # a test task from before v1.0.1 (ps4-amd-late) turned the GPU on at
+            # every sign-in: without its file Windows can no longer run it
+            t="$(ci /mnt/win Windows System32 Tasks ps4-amd-late)" && rm -f "$t" 2>>"$LOG" && log "old task ps4-amd-late removed"
             sync; umount /mnt/win 2>>"$LOG"
             if [ "$AMD_SW" = on ]; then
                 [ "$n" -gt 0 ] && screen "AMD driver turned back on (windows-amd-on.txt)" && sleep 3
