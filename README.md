@@ -30,8 +30,10 @@ Put these 3 files in `/user/home/` on the PS4 (over FTP):
 | File | Name in `/user/home/` | From |
 |---|---|---|
 | winFour | `windows-ps4-rootfs.tar.xz` (keep this exact name) | [Releases](https://github.com/blue0x1/winFour/releases) |
-| Windows 10 22H2 x64 ISO | any name ending in `.iso`, e.g. `Win10_22H2_English_x64.iso` | [Microsoft](https://www.microsoft.com/software-download/windows10) |
+| Windows 10 22H2 x64 ISO, **English (United States)** | any name ending in `.iso`, e.g. `Win10_22H2_English_x64.iso` | [Microsoft](https://www.microsoft.com/software-download/windows10) |
 | AMD driver, Adrenalin 22.6.1 | `radeon-software-adrenalin-2020-22.6.1-win10-win11-64bit-legacyasics-june23-2022-legacy.exe` | [AMD release notes](https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-22-6-1-LEGACY.html) (click the download link there) |
+
+The ISO must be the **English (United States)** one. winFour sets up Windows by itself (disk, language, user `Player`, drivers), and with another language Setup stops with "Something went wrong" (OOBELOCAL). You can add your own language and keyboard in Windows afterwards.
 
 The AMD file must be exactly 485,776,184 bytes. Don't run it or unpack it; winFour does that. Any other AMD version won't work.
 
