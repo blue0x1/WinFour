@@ -1,0 +1,26 @@
+--- a/loader/hv.c	2026-12-16 20:28:02.025133191 +0300
++++ b/loader/hv.c	2026-12-16 20:34:10.545022827 +0300
+@@ -4563,17 +4563,17 @@
+ 
+ 	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001), "c"(0));
+ 	if (!(c & 4)) {
+-		mark(0, 0x00FF2020);    /* red: no AMD-V */
+-		return 0;
++		fb_text(300, "THIS PS4 HAS NO AMD-V", 0x00FFFFFF);
++		stop(0x00FF2020, 0xA3D1);    /* fat-test1: red bar, stays on screen */
+ 	}
+ 	if (rdmsr(0xC0010114) & 0x10) {
+-		mark(0, 0x00FF9000);    /* orange: AMD-V locked off */
+-		return 0;
++		fb_text(300, "AMD-V IS LOCKED OFF ON THIS PS4", 0x00FFFFFF);
++		stop(0x00FF9000, 0xA3D2);    /* fat-test1: orange bar */
+ 	}
+ 	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x8000000A), "c"(0));
+ 	if (!(d & 1)) {
+-		mark(0, 0x00FF00FF);    /* pink: no nested paging */
+-		return 0;
++		fb_text(300, "THIS PS4 HAS NO NESTED PAGING", 0x00FFFFFF);
++		stop(0x00FF00FF, 0xA3D3);    /* fat-test1: pink bar */
+ 	}
+ 	pause_filter = (d >> 10) & 1;
+ 

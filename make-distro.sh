@@ -28,6 +28,11 @@ make -s -C "$CL/loader" stub.bin ps4-uefi-boot
 mv "$R/usr/lib/ps4-windows/stub.bin" "$R/usr/lib/ps4-windows/stub-baikal.bin"
 mv "$R/usr/lib/ps4-windows/ps4-uefi-boot" "$R/usr/lib/ps4-windows/ps4-uefi-boot-baikal"
 cp "$CL/loader/stub.bin" "$CL/loader/ps4-uefi-boot" "$R/usr/lib/ps4-windows/"
+# fat PS4s (GPU 1002:9920) get v1.0.0's hypervisor plus loader/fat/hv-fat.patch:
+# when AMD-V is missing it stops with a coloured bar and a reason on the screen
+patch -s -d "$CL" -p1 < loader/fat/hv-fat.patch
+make -s -C "$CL/loader" stub.bin
+cp "$CL/loader/stub.bin" "$R/usr/lib/ps4-windows/stub-fat.bin"
 rm -rf "$CL"
 install -m 0755 tools/fbui/fbui-static "$R/usr/lib/ps4-windows/fbui"
 # wimlib (the build PC's own, with its libraries): the start-up adds

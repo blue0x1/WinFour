@@ -580,7 +580,16 @@ HVBIN=stub.bin; BOOT=ps4-uefi-boot
 if [ "$(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null)" = 0x90db ] && [ -f "$LIB/stub-baikal.bin" ]; then
     HVBIN=stub-baikal.bin; BOOT=ps4-uefi-boot-baikal
 fi
+# fat-test1: a fat PS4 (GPU 1002:9920) gets stub-fat.bin and always shows the
+# status squares, to see from a photo where it stops on the Windows logo
+GPUID="$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)"
+if [ "$GPUID" = 0x9920 ] && [ -f "$LIB/stub-fat.bin" ]; then
+    HVBIN=stub-fat.bin
+    HV_FLAGS=$(( HV_FLAGS & ~262144 ))
+fi
 log "southbridge glue $(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null): $HVBIN, $BOOT"
+SVM=no; grep -qw svm /proc/cpuinfo 2>/dev/null && SVM=yes
+screen "Starting Windows... GPU ${GPUID#0x}, SB $(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null | sed s/^0x//), AMD-V $SVM, flags $HV_FLAGS"
 HV_FLAGS=$HV_FLAGS HV_WIFI_SSID="$HV_WIFI_SSID" HV_WIFI_PASS="$HV_WIFI_PASS" "$LIB/$BOOT" --hold $VDISK "$LIB/$HVBIN" "$LIB/UniversalPayload.elf" $ramdisk >> "$LOG" 2>&1 \
     || fail "Could not load UEFI: $(tail -n 1 "$LOG")"
 rm -f "$STATE/vdisk.bin"
