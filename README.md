@@ -9,7 +9,7 @@
 <a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/downloads/blue0x1/winFour/total?label=downloads" alt="Downloads"></a>
 <a href="https://github.com/blue0x1/winFour/stargazers"><img src="https://img.shields.io/github/stars/blue0x1/winFour?style=flat&label=stars" alt="Stars"></a>
 
-Real Windows 10 running directly on a jailbroken PS4 Pro's hardware: <b>not an emulator, not a VM</b>.<br>
+Real Windows 10 running directly on a jailbroken PS4's hardware: <b>not an emulator, not a VM</b>.<br>
 Started from <a href="https://github.com/blue0x1/ps4-multiboot">PS4 Multiboot</a>. It gets the AMD GPU, HDMI sound and 8 CPU cores, and installs by itself.<br>
 <b>Experimental:</b> expect bugs, and keep a backup of anything important.
 
@@ -51,6 +51,15 @@ User **Player**, no password. To start over, delete `windows-disk.img` and `wind
 ## Status: experimental
 
 Works: AMD GPU, HDMI sound, 8 cores, USB keyboard, mouse, storage and WiFi dongles.
+
+### Supported PS4s
+
+| PS4 | Southbridge | Status |
+|---|---|---|
+| Pro CUH-70xx / 71xx | Belize | Works, AMD GPU driver included |
+| Pro CUH-72xx, Slim CUH-21xx / 22xx | Baikal | Supported since v1.0.1, basic display driver (the AMD driver gives a black screen on CUH-72xx for now: add `windows-amd-off.txt`) |
+| Slim CUH-20xx | Belize | Should work, basic display driver (few reports yet) |
+| Fat CUH-10xx / 11xx | Aeolia | Not yet: stops on the Windows logo ([#7](https://github.com/blue0x1/winFour/issues/7)) |
 
 Not yet:
 - **AMD GPU on fat and Slim PS4s** (they get Microsoft's basic display driver). To help test, put an empty `windows-amd-test.txt` in `/user/home/` before installing; if Windows then freezes, add `windows-amd-off.txt`. Please open an issue with your PS4 model and `C:\ps4\install.log`.
