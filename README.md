@@ -33,11 +33,9 @@ Put these 3 files in `/user/home/` on the PS4 (over FTP):
 | Windows 10 22H2 x64 ISO, **English (United States)** | any name ending in `.iso`, e.g. `Win10_22H2_English_x64.iso` | [Microsoft](https://www.microsoft.com/software-download/windows10) |
 | AMD driver, Adrenalin 22.6.1 | `radeon-software-adrenalin-2020-22.6.1-win10-win11-64bit-legacyasics-june23-2022-legacy.exe` | [AMD release notes](https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-22-6-1-LEGACY.html) (click the download link there) |
 
-The ISO must be the **English (United States)** one. winFour sets up Windows by itself (disk, language, user `Player`, drivers), and with another language Setup stops with "Something went wrong" (OOBELOCAL). You can add your own language and keyboard in Windows afterwards.
-
-The AMD file must be exactly 485,776,184 bytes. Don't run it or unpack it; winFour does that. Any other AMD version won't work.
-
-You also need PS4 Multiboot v1.5.0-beta.10 or later, at least 55 GB free on the PS4, and a USB keyboard and mouse.
+- **ISO:** English (United States) only; other languages stop Setup (OOBELOCAL). Add your language in Windows later.
+- **AMD file:** exactly 485,776,184 bytes; don't run or unpack it.
+- **Also:** Multiboot v1.5.0-beta.10+, 55 GB free, USB keyboard and mouse.
 
 ## Install
 
@@ -62,8 +60,8 @@ Works: AMD GPU, HDMI sound, 8 cores, USB keyboard, mouse, storage and WiFi dongl
 | Fat CUH-10xx / 11xx | Aeolia | Not yet: stops on the Windows logo ([#7](https://github.com/blue0x1/winFour/issues/7)) |
 
 Not yet:
-- **AMD GPU on fat and Slim PS4s** (they get Microsoft's basic display driver). To help test, put an empty `windows-amd-test.txt` in `/user/home/` before installing; if Windows then freezes, add `windows-amd-off.txt`. Please open an issue with your PS4 model and `C:\ps4\install.log`.
-- The PS4's own WiFi and Bluetooth. Use a USB WiFi dongle (an RT5370 works).
+- **AMD GPU on fat and Slim PS4s** (basic display driver). Test: `windows-amd-test.txt`; if it freezes, `windows-amd-off.txt`.
+- **PS4 WiFi and Bluetooth.** Use a USB WiFi dongle (RT5370 works).
 
 ## Building
 
