@@ -571,7 +571,14 @@ if [ -n "$ramdisk" ] || [ -n "$WIN_IN_SETUP" ]; then
     HV_FLAGS=$(( (HV_FLAGS | 8192) & ~131072 & ~262144 ))
     log "Windows Setup: one CPU, no watchdog, squares shown (hv flags $HV_FLAGS)"
 fi
-HV_FLAGS=$HV_FLAGS HV_WIFI_SSID="$HV_WIFI_SSID" HV_WIFI_PASS="$HV_WIFI_PASS" "$LIB/ps4-uefi-boot" --hold $VDISK "$LIB/stub.bin" "$LIB/UniversalPayload.elf" $ramdisk >> "$LOG" 2>&1 \
+# A Baikal southbridge (glue 104d:90db) gets the Baikal hypervisor and boot
+# loader; every other PS4 gets v1.0.0's, unchanged.
+HVBIN=stub.bin; BOOT=ps4-uefi-boot
+if [ "$(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null)" = 0x90db ] && [ -f "$LIB/stub-baikal.bin" ]; then
+    HVBIN=stub-baikal.bin; BOOT=ps4-uefi-boot-baikal
+fi
+log "southbridge glue $(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null): $HVBIN, $BOOT"
+HV_FLAGS=$HV_FLAGS HV_WIFI_SSID="$HV_WIFI_SSID" HV_WIFI_PASS="$HV_WIFI_PASS" "$LIB/$BOOT" --hold $VDISK "$LIB/$HVBIN" "$LIB/UniversalPayload.elf" $ramdisk >> "$LOG" 2>&1 \
     || fail "Could not load UEFI: $(tail -n 1 "$LOG")"
 rm -f "$STATE/vdisk.bin"
 sync
@@ -580,4 +587,4 @@ mount -o remount,ro / 2>/dev/null
 [ -n "$busy_pid" ] && { kill "$busy_pid" 2>/dev/null; wait "$busy_pid" 2>/dev/null; }
 [ -n "$FBUI" ] && "$FBUI" msg "$UI_IMG" "Starting Windows..." > /dev/null 2>&1
 # Stop the devices' DMA and panic: the kernel's crash path starts UEFI.
-exec "$LIB/ps4-uefi-boot" --handover
+exec "$LIB/$BOOT" --handover
