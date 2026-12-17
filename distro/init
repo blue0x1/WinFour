@@ -423,6 +423,25 @@ stage_ps4_files() {
     touch "$W/staged"; sync
     log "C:\\ps4: staged for the end of Windows setup"
 }
+# Windows' crash data to /user/home/winfour-logs/ on every boot that mounts
+# its disk: minidumps, live kernel reports (driver timeouts), the System event
+# log and State.ini, so a crash can be read over FTP without Shift+F10.
+copy_win_logs() {
+    L=/mnt/ps4/home/winfour-logs
+    mkdir -p "$L" 2>/dev/null || return
+    for d in "Windows Minidump" "Windows LiveKernelReports WATCHDOG" "Windows LiveKernelReports"; do
+        src="$(ci /mnt/win $d)" || continue
+        for f in "$src"/*.dmp "$src"/*.DMP; do
+            [ -f "$f" ] && [ "$(stat -c %s "$f")" -lt 67108864 ] && [ ! -f "$L/${f##*/}" ] && cp "$f" "$L/" && log "winfour-logs: ${f##*/}"
+        done
+    done
+    f="$(ci /mnt/win Windows System32 winevt Logs System.evtx)" && cp "$f" "$L/System.evtx"
+    f="$(ci /mnt/win Windows Setup State State.ini)" && cp "$f" "$L/State.ini"
+    for f in "Windows Panther UnattendGC setupact.log" "Windows Panther UnattendGC setuperr.log" "ps4 install.log"; do
+        g="$(ci /mnt/win $f)" && cp "$g" "$L/$(echo $f | tr ' ' '_')"
+    done
+    sync
+}
 # Windows' own setup (after Setup's restart: "Getting devices ready", the
 # first-start screens) still runs from its disk. Until it is finished,
 # C:\Windows\Setup\State\State.ini has no IMAGE_STATE_COMPLETE: those boots get
@@ -447,6 +466,7 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && { [ ! -f "$STATE/setup-done" ] || [ -n "$
             *) [ -n "$(ci /mnt/win Windows System32)" ] && WIN_IN_SETUP=1 ;;
         esac
         il="$(ci /mnt/win ps4 install.log)" && { echo "--- C:\ps4\install.log"; tr -d '\r' < "$il"; } >> "$LOG"
+        copy_win_logs
         { [ -n "$WIN_IN_SETUP" ] || [ -n "$DRV" ]; } && [ -z "$(ci /mnt/win ps4 staged)" ] && stage_ps4_files
         umount /mnt/win 2>>"$LOG"
     fi
@@ -463,6 +483,7 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] \
    && wdev="$("$LIB/ps4-winfix" "$DISK" winfix 2>>"$LOG")"; then
     mkdir -p /mnt/win
     if mount -t ntfs3 "$wdev" /mnt/win 2>>"$LOG" || mount -t ntfs3 -o force "$wdev" /mnt/win 2>>"$LOG"; then
+        copy_win_logs
         SU="$(ci /mnt/win ProgramData Microsoft Windows "Start Menu" Programs StartUp)"
         [ -n "$SU" ] && [ -f /mnt/ps4/home/windows-usbpower.txt ] && rm -f "$SU/ps4-usbpower.cmd"
         [ -n "$SU" ] && [ -f /mnt/ps4/home/windows-effects.txt ] && rm -f "$SU/ps4-effects.cmd"
