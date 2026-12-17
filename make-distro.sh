@@ -24,6 +24,8 @@ cp loader/stub.bin loader/ps4-uefi-boot loader/ps4-vdisk loader/ps4-winfix edk2/
 CLASSIC=a1faf41
 CL=$(mktemp -d)
 git archive "$CLASSIC" loader | tar -x -C "$CL"
+# v1.0.2: F_GPU_IH_OFF (flag 1048576), set by init only for Windows Setup
+for p in patches/classic/*.patch; do patch -s -d "$CL" -p1 < "$p"; done
 make -s -C "$CL/loader" stub.bin ps4-uefi-boot
 mv "$R/usr/lib/ps4-windows/stub.bin" "$R/usr/lib/ps4-windows/stub-baikal.bin"
 mv "$R/usr/lib/ps4-windows/ps4-uefi-boot" "$R/usr/lib/ps4-windows/ps4-uefi-boot-baikal"

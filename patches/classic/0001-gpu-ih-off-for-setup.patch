@@ -1,0 +1,34 @@
+diff --git a/loader/hv.c b/loader/hv.c
+index a9b08c4..508455f 100644
+--- a/loader/hv.c
++++ b/loader/hv.c
+@@ -39,6 +39,7 @@ typedef unsigned char u8;
+ #define F_SB_SHOW   65536   /* do not hide the southbridge's alias functions (as before v32) */
+ #define F_NO_DRAW   262144  /* v64: PS4, but the squares, the RAM-watch screen and their text are not drawn at all */
+ #define F_SPLIT_GPU 524288  /* v58: AMD GPU 00:01.0 shown as class 0380 (3D only); fake VGA 00:03.0 (1234:1111) owns the screen */
++#define F_GPU_IH_OFF 1048576 /* dma-test3: switch the GPU interrupt ring Linux left running off (Windows Setup from the RAM disk only) */
+ #define F_WATCHDOG  131072  /* v54: Windows has not idled (HLT/MWAIT) for 10 s, 4+ min after start: NMI it (bug check 0x80 + crash dump) */
+ 
+ struct params {             /* stub.asm offset 0 */
+@@ -4727,6 +4728,21 @@ int hv_setup(struct params *p, u64 grsp, u64 grip)
+ 	__asm__ volatile("lidt %0" ::"m"(idtr));
+ 
+ 
++	/* dma-test2: Linux's amdgpu stays loaded for the screen, and its interrupt
++	 * ring (IH) and that ring's write pointer live in Linux's RAM, which Windows
++	 * reuses: every GPU interrupt was a DMA write into Windows' memory. Switch the
++	 * IH off as cik_ih_disable_interrupts does (registers BAR5, CIK); the display
++	 * engine is untouched. */
++	{
++		u64 g = (flags & F_GPU_IH_OFF) ? bar_of(1, 0, 5) : 0;
++		if (g && pci_rd32(1, 0, 0) != 0xFFFFFFFFu && (pci_rd32(1, 0, 0) & 0xFFFF) == 0x1002) {
++			volatile u32 *r = (volatile u32 *)g;
++			r[0xF80] &= ~0x101u;    /* IH_RB_CNTL: RB_ENABLE, WPTR_WRITEBACK_ENABLE */
++			r[0xF86] &= ~1u;        /* IH_CNTL: ENABLE_INTR */
++			r[0xF82] = 0;           /* IH_RB_RPTR */
++			r[0xF83] = 0;           /* IH_RB_WPTR */
++		}
++	}
+ 	start_aps();
+ 	pmc_arm();
+ 	mark(0, 0x0020E020);            /* green: hypervisor running */

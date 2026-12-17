@@ -329,11 +329,12 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-fixamd.txt ]; 
         sleep 5
     fi
 fi
-# windows-amd-off.txt in /user/home: turn the AMD driver off before Windows
-# starts (amdkmdag.sys renamed to amdkmdag.sys.off), for when it freezes
-# Windows; Windows then uses its basic display driver. windows-amd-on.txt turns
-# it back on (-off wins if both are there; -on can stay, it only acts while the driver is off). Log: start.log.
-AMD_SW=""
+# v1.0.2: the AMD driver is OFF by default (amdkmdag.sys renamed to
+# amdkmdag.sys.off before Windows starts): with it on, some PS4 Pros go black
+# after the logo. Windows then uses Microsoft's basic display driver, the tested
+# way. windows-amd-on.txt in /user/home turns the AMD driver on (experimental);
+# windows-amd-off.txt wins if both are there. Log: start.log.
+AMD_SW=off
 [ -f /mnt/ps4/home/windows-amd-on.txt ] && AMD_SW=on
 [ -f /mnt/ps4/home/windows-amd-off.txt ] && AMD_SW=off
 if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
@@ -357,7 +358,7 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
             if [ "$AMD_SW" = on ]; then
                 [ "$n" -gt 0 ] && screen "AMD driver turned back on (windows-amd-on.txt)" && sleep 3
             else
-                [ "$n" -gt 0 ] && screen "AMD driver turned off (windows-amd-off.txt)" && sleep 3
+                [ "$n" -gt 0 ] && screen "AMD driver off (windows-amd-on.txt turns it on)" && sleep 3
             fi
         fi
         "$LIB/ps4-winfix" -r winfix 2>>"$LOG"
@@ -601,6 +602,11 @@ HVBIN=stub.bin; BOOT=ps4-uefi-boot
 if [ "$(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null)" = 0x90db ] && [ -f "$LIB/stub-baikal.bin" ]; then
     HVBIN=stub-baikal.bin; BOOT=ps4-uefi-boot-baikal
 fi
+# Windows Setup from the RAM disk (it copies Windows onto the disk): Linux's GPU
+# driver left the GPU's interrupt ring writing into RAM Windows now uses (bug
+# check 0x139 during Setup); v1.0.0's hypervisor (stub.bin) switches it off with
+# this flag. Not on Baikal (its stub-baikal.bin has no such flag).
+[ -n "$ramdisk" ] && [ "$HVBIN" = stub.bin ] && HV_FLAGS=$(( HV_FLAGS | 1048576 )) && log "GPU interrupt ring off for Setup"
 # fat-test1: a fat PS4 (GPU 1002:9920) gets stub-fat.bin and always shows the
 # status squares, to see from a photo where it stops on the Windows logo
 GPUID="$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)"
