@@ -50,7 +50,8 @@ chmod 0755 "$R/usr/lib/ps4-windows/wim/"*
 # build PC's own, with its libraries), our patch (ps4-binpatch) and INF edit.
 mkdir -p "$R/usr/lib/ps4-windows/amd" "$R/usr/lib/ps4-windows/7z"
 cp distro/amd/install.ps1 distro/amd/SetupComplete.cmd distro/amd/inf.awk distro/amd/reg.txt \
-   distro/amd/amdkmdag.ps4patch tools/devrestart/devrestart.exe gpu-driver/ps4gpu-test.cer "$R/usr/lib/ps4-windows/amd/"
+   distro/amd/amdkmdag.ps4patch distro/amd/amdkmdag-pro.ps4patch distro/amd/atidxx64-pro.ps4patch \
+   distro/amd/atidxx32-pro.ps4patch tools/devrestart/devrestart.exe gpu-driver/ps4gpu-test.cer "$R/usr/lib/ps4-windows/amd/"
 gcc -O2 -Wall -static -o "$R/usr/lib/ps4-windows/ps4-binpatch" tools/binpatch/ps4-binpatch.c
 for f in /usr/lib/7zip/7z /usr/lib/7zip/7z.so /lib64/ld-linux-x86-64.so.2 $(ldd /usr/lib/7zip/7z | awk '$3 ~ /^\// {print $3}'); do
     cp -L "$f" "$R/usr/lib/ps4-windows/7z/"

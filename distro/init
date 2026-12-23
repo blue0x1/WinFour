@@ -329,6 +329,33 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f /mnt/ps4/home/windows-fixamd.txt ]; 
         sleep 5
     fi
 fi
+AMD_SYS_MD5=abab9235c550fb5a9bce8c9109ab6a03
+# PS4 Pro: its own values for all 4 shader engines (amdkmdag.sys: raster config, so
+# 3D pictures are not scrambled) and fixes in Direct3D (atidxx64/32.dll: indexed
+# draws, visibility queries). Fat and Slim (AMD_TEST) keep the older patch above.
+AMD_PRO_MD5="amdkmdag.sys:39a0b6cba915cbc2fb05845ba8a3ec4d atidxx64.dll:252097d71cdad3f3fe1fc3e32aca4a71 atidxx32.dll:1a9c35f69e66c33ecb0191b3a852b467"
+# amd_patch DIR: our patches over AMD's files in DIR, each checked by its MD5
+amd_patch() {
+    if [ "$amd_gpu" = pro ]; then list="$AMD_PRO_MD5" sfx=-pro; else list="amdkmdag.sys:$AMD_SYS_MD5" sfx=""; fi
+    for e in $list; do
+        f="${e%%:*}"
+        "$LIB/ps4-binpatch" "$1/$f" "$LIB/amd/${f%.*}$sfx.ps4patch" "$1/$f.new" \
+            && [ "$(md5sum < "$1/$f.new" | cut -c1-32)" = "${e#*:}" ] \
+            && mv -f "$1/$f.new" "$1/$f" || { rm -f "$1/$f.new"; log "AMD driver: patch failed on $f"; return 1; }
+    done
+}
+# amd_update DIR: a driver installed by an older version gets the new PS4 Pro patch
+# (pnputil skips it: same version number). The patch holds the final bytes, so it
+# also fits over our older one; a file that then has another MD5 is left as it was.
+amd_update() {
+    amd_gpu=pro
+    for e in $AMD_PRO_MD5; do
+        [ "$(md5sum < "$1/${e%%:*}" 2>/dev/null | cut -c1-32)" = "${e#*:}" ] && continue
+        screen "Updating the AMD driver..."
+        amd_patch "$1" && log "AMD driver updated: $1" && return 0
+        return 1
+    done
+}
 # v1.0.2: the AMD driver is OFF by default (amdkmdag.sys renamed to
 # amdkmdag.sys.off before Windows starts): with it on, some PS4 Pros go black
 # after the logo. Windows then uses Microsoft's basic display driver, the tested
@@ -349,6 +376,9 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
                     fi
                 elif [ -f "$D/amdkmdag.sys.off" ] && [ ! -f "$D/amdkmdag.sys" ] && mv -f "$D/amdkmdag.sys.off" "$D/amdkmdag.sys" 2>>"$LOG"; then
                     n=$((n + 1)); log "AMD driver on: $D"
+                fi
+                if [ "$AMD_SW" = on ] && [ "$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)" = 0x9924 ]; then
+                    amd_update "$D"
                 fi
             done
             # a test task from before v1.0.1 (ps4-amd-late) turned the GPU on at
@@ -371,7 +401,7 @@ fi
 # download, Adrenalin 22.6.1 (the last for this GPU family): any .exe of
 # 485776184 bytes in /user/home. Its amdkmdag.sys gets our PS4 Pro patch and its
 # INF our PS4 IDs and registry settings (amd/inf.awk, amd/reg.txt).
-AMD_EXE_SIZE=485776184 AMD_SYS_MD5=abab9235c550fb5a9bce8c9109ab6a03
+AMD_EXE_SIZE=485776184
 AMD_TEST=""; [ -f /mnt/ps4/home/windows-amd-test.txt ] && AMD_TEST=1
 stage_ps4_files() {
     # rw: after a crash or a power-off Windows' disk is marked dirty, and ntfs3
@@ -395,7 +425,7 @@ stage_ps4_files() {
     # (Liverpool 9920/9922/9923), untested there
     amd_gpu=""
     case "$gpu" in
-        "0x1002 0x9924 ") amd_gpu=1 ;;
+        "0x1002 0x9924 ") amd_gpu=pro ;;
         "0x1002 0x9920 "|"0x1002 0x9922 "|"0x1002 0x9923 ") [ -n "$AMD_TEST" ] && amd_gpu=1 && log "AMD driver test on $gpu" ;;
     esac
     if [ -z "$amd_gpu" ]; then
@@ -410,9 +440,7 @@ stage_ps4_files() {
         if s7 x -y -o"$W/x" "$exe" "$P/U0382934.inf" "$P/B381983/*" >> "$LOG" 2>&1 \
             && mkdir -p "$W/amd" && mv "$W/x/$P/B381983" "$W/amd/B381983" \
             && awk -v REG="$LIB/amd/reg.txt" -f "$LIB/amd/inf.awk" "$W/x/$P/U0382934.inf" > "$W/amd/U0382934.inf" \
-            && "$LIB/ps4-binpatch" "$W/amd/B381983/amdkmdag.sys" "$LIB/amd/amdkmdag.ps4patch" "$W/amd/amdkmdag.new" \
-            && [ "$(md5sum < "$W/amd/amdkmdag.new" | cut -c1-32)" = "$AMD_SYS_MD5" ] \
-            && mv -f "$W/amd/amdkmdag.new" "$W/amd/B381983/amdkmdag.sys"; then
+            && amd_patch "$W/amd/B381983"; then
             # as in the package that worked: AMD's tools the INF does not install
             ( cd "$W/amd/B381983" && rm -f atiodcli.exe atiode.exe coinst_21.09.dll doppengine.dll dsemanager.exe )
             log "C:\\ps4: AMD driver ready ($exe)"
@@ -605,8 +633,8 @@ fi
 # Windows Setup from the RAM disk (it copies Windows onto the disk): Linux's GPU
 # driver left the GPU's interrupt ring writing into RAM Windows now uses (bug
 # check 0x139 during Setup); v1.0.0's hypervisor (stub.bin) switches it off with
-# this flag. Not on Baikal (its stub-baikal.bin has no such flag).
-[ -n "$ramdisk" ] && [ "$HVBIN" = stub.bin ] && HV_FLAGS=$(( HV_FLAGS | 1048576 )) && log "GPU interrupt ring off for Setup"
+# this flag, and so does the Baikal one.
+[ -n "$ramdisk" ] && HV_FLAGS=$(( HV_FLAGS | 1048576 )) && log "GPU interrupt ring off for Setup"
 # fat-test1: a fat PS4 (GPU 1002:9920) gets stub-fat.bin and always shows the
 # status squares, to see from a photo where it stops on the Windows logo
 GPUID="$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)"

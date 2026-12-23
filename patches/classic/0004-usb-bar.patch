@@ -1,0 +1,76 @@
+--- a/loader/hv.c
++++ b/loader/hv.c
+@@ -2005,6 +2005,7 @@
+ static u32 sb_quiet;                    /* row 19: xHCI 0 / 2 halted, AHCI ports stopped, IOMMU control */
+ static u32 cfg_ios, msi_sets, msi_data, msi_lo, msi_en_sh, usb_kicks, usb_ipseen, ipi_irr, ipi_inj, erdp_moves, lat_last, lat_max, blk_last, blk_polls, force_inj;
+ static u32 usb_ctl;                     /* the xHCI Windows gets: controller 0, 1 or 2 (BAR 0, 2, 4), shown as BAR0 */
++static u32 usb_guest_mem;              /* PCI_COMMAND_MEMORY requested by Windows */
+ static u32 bar_sh[2], bar_size, bar_fl;  /* the BAR0 the guest sees; the hardware BAR never moves */
+ static u32 usb_boot_ports, usb_misc, usb_moves;    /* row 22: connected ports at boot (0 | 2 << 16); row 24 bits */
+ 
+@@ -2114,6 +2115,8 @@
+ 		d = o == 0x10 ? (bar_sh[0] & ~(bar_size - 1) & ~0xFu) | bar_fl : o == 0x14 && (bar_fl & 4) ? bar_sh[1] : 0;
+ 	else
+ 		d = cfg_real_rd(o, 4);
++	if (xbar && o == 4)
++		d = (d & ~2u) | usb_guest_mem;
+ 	if (msi_cap && msi_en_sh && o == ((msi_cap + 2) & ~3u))
+ 		d |= 1u << (((msi_cap + 2) & 3) * 8);
+ 	if ((off & ~3u) == 8)
+@@ -2171,8 +2174,12 @@
+ 			nosnoop_fixes++;
+ 		}
+ 	}
+-	if (xbar && o == 4)
++	if (xbar && off == 4) {
++		/* AHCI shares this PCI function. Its forced physical decode below
++		   must not enable a guest BAR move during enumeration. */
++		usb_guest_mem = v & 2;
+ 		bar_update();
++	}
+ 	if (vd && !(flags & F_BENCH_DISK) && o == 4 && (cfg_real_rd(4, 2) & 6) != 6)
+ 		cfg_real_wr(4, 2, cfg_real_rd(4, 2) | 6);       /* BAR2 is the drive we serve: decode and bus master stay on */
+ 	if (msi_cap && off < msi_cap + 16 && off + w > msi_cap)
+@@ -2937,16 +2944,17 @@
+ 
+ static void npt_bar_map(u64 g)
+ {
+-	if (bar_slot) {                 /* the old place: as it was */
+-		*bar_slot = bar_slot_old;
+-		bar_slot = 0;
+-		xpage = xmap = 0;
+-	}
++	/* A rejected move must leave the last valid mapping intact. */
+ 	u64 *pd;
+ 	if (g >= (1024UL << 30) || (g & (bar_size - 1)) || bar_size > (2UL << 20) || !(pd = npt_pd_for(g))) {
+ 		usb_misc |= 1u << 15;   /* could not follow */
+ 		return;
+ 	}
++	if (bar_slot) {                 /* the old place: as it was */
++		*bar_slot = bar_slot_old;
++		bar_slot = 0;
++		xpage = xmap = 0;
++	}
+ 	bar_slot = &pd[(g >> 21) & 511];
+ 	bar_slot_old = *bar_slot;
+ 	if (bar_slot_old & 0x80)
+@@ -2977,7 +2985,10 @@
+ static void bar_update(void)
+ {
+ 	u64 g = ((u64)(bar_fl & 4 ? bar_sh[1] : 0) << 32 | bar_sh[0]) & ~(u64)(bar_size - 1) & ~0xFUL;
+-	if (!(cfg_real_rd(4, 2) & 2) || !g || g == xmap)
++	/* Keep sizing writes readable in bar_sh, but never map the probe.
++	   A 64-bit BAR is written one half at a time. */
++	if (!usb_guest_mem || (bar_sh[0] & ~0xFu) == 0xFFFFFFF0u ||
++	    ((bar_fl & 4) && bar_sh[1] == 0xFFFFFFFFu) || !g || g == xmap)
+ 		return;
+ 	usb_moves++;
+ 	npt_bar_map(g);
+@@ -3000,6 +3011,7 @@
+ 	bar_size = ~(cfg_real_rd(bo, 4) & ~0xFu) + 1;
+ 	cfg_real_wr(bo, 4, lo);
+ 	cfg_real_wr(4, 2, cmd);
++	usb_guest_mem = cmd & 2;
+ 	bar_fl = lo & 0xF;
+ 	bar_sh[0] = lo;
+ 	bar_sh[1] = hi;

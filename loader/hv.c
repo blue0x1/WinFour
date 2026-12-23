@@ -39,6 +39,7 @@ typedef unsigned char u8;
 #define F_SB_SHOW   65536   /* do not hide the southbridge's alias functions (as before v32) */
 #define F_NO_DRAW   262144  /* v64: PS4, but the squares, the RAM-watch screen and their text are not drawn at all */
 #define F_SPLIT_GPU 524288  /* v58: AMD GPU 00:01.0 shown as class 0380 (3D only); fake VGA 00:03.0 (1234:1111) owns the screen */
+#define F_GPU_IH_OFF 1048576 /* dma-test3: switch the GPU interrupt ring Linux left running off (Windows Setup from the RAM disk only) */
 #define F_WATCHDOG  131072  /* v54: Windows has not idled (HLT/MWAIT) for 10 s, 4+ min after start: NMI it (bug check 0x80 + crash dump) */
 
 struct params {             /* stub.asm offset 0 */
@@ -2368,6 +2369,7 @@ static void sd_poll(void)
 #define FV_SIZE 0x01000000u
 #define FV_FB   0xE1000000UL
 static u32 fv_cmd = 0x0007, fv_sizing, fv_line;
+static u64 fb_moved; static u32 fb_ms;   /* the moved frame buffer (PS4 Pro) */
 
 static u32 fv_cfg_dword(u32 o)
 {
@@ -4676,9 +4678,32 @@ int hv_setup(struct params *p, u64 grsp, u64 grip)
 		host_pdpt_hi[i] = npt_pdpt_hi[i];
 	host_pml4[1] = (u64)host_pdpt_hi | 7;
 	usb_hide();
-	if (flags & F_SPLIT_GPU)                /* the fake VGA's BAR0 -> the frame buffer */
-		for (u64 i = 0; i < FV_SIZE >> 21; i++)
-			npt_pd[((FV_BAR - 0xC0000000UL) >> 21) + i] = (FV_FB + (i << 21)) | 0x87;
+	if (flags & F_SPLIT_GPU) {              /* the fake VGA's BAR0 -> the frame buffer */
+		/*
+		 * PS4 Pro only (tested there): AMD's driver owns all of VRAM and put its own textures over the
+		 * frame buffer at VRAM + 16 MB (striped screen, scrambled Heaven). Move
+		 * the frame buffer into the top 32 MB and tell the driver VRAM is 32 MB
+		 * smaller (CONFIG_MEMSIZE, which amdgpu reads as the VRAM size).
+		 */
+		volatile u32 *g = (volatile u32 *)GPU_REGS;
+		u32 ms = g[0x150A], fbloc = g[0x809];
+		u64 fbb = (u64)(fbloc & 0xFFFF) << 24, fbt = ((u64)(fbloc >> 16) << 24) | 0xFFFFFF;
+		u64 fbo = (u64)g[0x81A] << 22, noff = ((u64)ms << 20) - 2 * (u64)FV_SIZE;
+		u64 ram = fbo + noff, mc = fbb + noff;
+		if (pci_rd32(1, 0, 0) == 0x99241002 && ms >= 512 && ms <= 0x4000 && fbo && fbb + noff + 2 * (u64)FV_SIZE - 1 <= fbt && !(ram & 0x1FFFFF)) {
+			g[0x150A] = ms - 32;
+			for (u64 i = 0; i < FV_SIZE >> 21; i++) {
+				npt_pd[((FV_BAR - 0xC0000000UL) >> 21) + i] = (ram + (i << 21)) | 0x87;
+				host_pd[((FB - 0xC0000000UL) >> 21) + i] = (ram + (i << 21)) | 0x9F;   /* hv's own drawing: uncached */
+			}
+			g[0x1A07] = (u32)(mc >> 32);
+			g[0x1A04] = (u32)mc;
+			fb_moved = ram;
+			fb_ms = ms;
+		} else
+			for (u64 i = 0; i < FV_SIZE >> 21; i++)
+				npt_pd[((FV_BAR - 0xC0000000UL) >> 21) + i] = (FV_FB + (i << 21)) | 0x87;
+	}
 	xhci_bar_setup();
 	if (vd)
 		va_move(va_bar5);
@@ -4743,6 +4768,14 @@ int hv_setup(struct params *p, u64 grsp, u64 grip)
 			 "movl $0x10, %%eax\n\tmovl %%eax, %%ds\n\tmovl %%eax, %%es\n\tmovl %%eax, %%ss"
 			 ::: "rax", "memory");
 	__asm__ volatile("mov %0, %%cr3" ::"r"((u64)host_pml4) : "memory");
+	if (fb_moved) {                         /* the new frame buffer starts black */
+		volatile u32 *p = (volatile u32 *)FB;
+		for (u32 i = 0; i < 1920u * 1080u; i++)
+			p[i] = 0;
+		char t[48] = "hv: fb moved, memsize ";
+		hex_s(t + 22, fb_ms, 4); t[26] = '\n'; t[27] = 0;
+		dputs(t);
+	}
 	u16 cs;
 	__asm__ volatile("mov %%cs, %0" : "=r"(cs));
 	for (int v = 0; v < 256; v++)
@@ -4753,6 +4786,21 @@ int hv_setup(struct params *p, u64 grsp, u64 grip)
 	__asm__ volatile("lidt %0" ::"m"(idtr));
 
 
+	/* dma-test2: Linux's amdgpu stays loaded for the screen, and its interrupt
+	 * ring (IH) and that ring's write pointer live in Linux's RAM, which Windows
+	 * reuses: every GPU interrupt was a DMA write into Windows' memory. Switch the
+	 * IH off as cik_ih_disable_interrupts does (registers BAR5, CIK); the display
+	 * engine is untouched. */
+	{
+		u64 g = (flags & F_GPU_IH_OFF) ? bar_of(1, 0, 5) : 0;
+		if (g && pci_rd32(1, 0, 0) != 0xFFFFFFFFu && (pci_rd32(1, 0, 0) & 0xFFFF) == 0x1002) {
+			volatile u32 *r = (volatile u32 *)g;
+			r[0xF80] &= ~0x101u;    /* IH_RB_CNTL: RB_ENABLE, WPTR_WRITEBACK_ENABLE */
+			r[0xF86] &= ~1u;        /* IH_CNTL: ENABLE_INTR */
+			r[0xF82] = 0;           /* IH_RB_RPTR */
+			r[0xF83] = 0;           /* IH_RB_WPTR */
+		}
+	}
 	start_aps();
 	pmc_arm();
 	mark(0, 0x0020E020);            /* green: hypervisor running */
