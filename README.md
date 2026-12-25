@@ -9,6 +9,7 @@
 <a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/downloads/blue0x1/winFour/total?label=downloads" alt="Downloads"></a>
 <a href="https://github.com/blue0x1/winFour/stargazers"><img src="https://img.shields.io/github/stars/blue0x1/winFour?style=flat&label=stars" alt="Stars"></a>
 
+<b>The first project to run Windows 10 natively on a PS4.</b><br>
 Real Windows 10 running directly on a jailbroken PS4's hardware: <b>not an emulator, not a VM</b>.<br>
 Started from <a href="https://github.com/blue0x1/ps4-multiboot">PS4 Multiboot</a>. It gets HDMI sound and 8 CPU cores, and installs by itself. The AMD GPU driver is a work in progress (off by default).<br>
 <b>Experimental:</b> expect bugs, and keep a backup of anything important.
