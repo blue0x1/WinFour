@@ -9,16 +9,15 @@
 <a href="https://github.com/blue0x1/winFour/releases"><img src="https://img.shields.io/github/downloads/blue0x1/winFour/total?label=downloads" alt="Downloads"></a>
 <a href="https://github.com/blue0x1/winFour/stargazers"><img src="https://img.shields.io/github/stars/blue0x1/winFour?style=flat&label=stars" alt="Stars"></a>
 
-<b>The first project to run Windows 10 natively on a PS4.</b><br>
-Real Windows 10 running directly on a jailbroken PS4's hardware: <b>not an emulator, not a VM</b>.<br>
-Started from <a href="https://github.com/blue0x1/ps4-multiboot">PS4 Multiboot</a>. It gets HDMI sound and 8 CPU cores, and installs by itself. The AMD GPU driver is a work in progress (off by default).<br>
+<b>The first project to run Windows 10 natively on a PS4</b>: not an emulator, not a VM.<br>
+First boot: December 4, 2026 · <a href="https://github.com/blue0x1/winFour/releases/tag/v1.0.0">Released</a>: December 13, 2026<br>
 <b>Experimental:</b> expect bugs, and keep a backup of anything important.
 
 </div>
 
 ## How it works
 
-1. **Multiboot starts Linux**, which prepares Windows' disk and boot files and, on a PS4 Pro, patches your AMD driver (installed, but off by default).
+1. **[PS4 Multiboot](https://github.com/blue0x1/ps4-multiboot) starts Linux** on a jailbroken PS4. Linux prepares Windows' disk and boot files and, on a PS4 Pro, patches your AMD driver (installed, but off by default).
 2. **Linux hands the PS4 to a small hypervisor and UEFI**, which start Windows like on a PC.
 3. **The hypervisor only fills in what the PS4 lacks** (ACPI, a clock, a disk controller). The CPU, GPU, RAM and USB are the real hardware.
 
