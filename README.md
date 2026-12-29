@@ -50,15 +50,21 @@ User **Player**, no password. To start over, delete `windows-disk.img` and `wind
 
 Works: the desktop (Microsoft basic display driver), HDMI sound, 8 cores, USB keyboard, mouse, storage and WiFi dongles.
 
-**AMD GPU driver: work in progress.** Since v1.0.2 it is **off by default**, because with it some PS4 Pros go black after the Windows logo. Windows uses Microsoft's basic display driver instead: the desktop, apps and video work, and 3D runs on the CPU. We're working on the AMD driver now. To try it anyway, put an empty `windows-amd-on.txt` in `/user/home/` (fat and Slim PS4s also need `windows-amd-test.txt`). If the screen goes black, delete it again and start Windows once more.
+**AMD GPU driver: experimental, PS4 Pro.** Since v1.0.3 it draws 3D correctly on the PS4 Pro (tested with Unigine Heaven). It's still **off by default**, because it isn't stable on every PS4 yet: without it, Windows uses Microsoft's basic display driver, and 3D runs on the CPU. To turn it on:
+
+1. Put an empty `windows-amd-on.txt` in `/user/home/` (fat and Slim PS4s also need `windows-amd-test.txt`, and are untested).
+2. Send `linux-2048mb-gaming.bin` from the [v1.0.3 release](https://github.com/blue0x1/winFour/releases/tag/v1.0.3) instead of the normal payload. It turns on the whole GPU of a PS4 Pro, and the driver needs that. On firmware 14.02, use Multiboot's `linux-2048mb-14.02-gaming.bin`.
+3. If the screen goes black, delete `windows-amd-on.txt` and start Windows again. Then open `winfour-logs` on the desktop, right-click `winfour-fix.cmd`, choose **Run as administrator**, and try again.
 
 ### Supported PS4s
 
 | PS4 | Southbridge | Status |
 |---|---|---|
-| Pro CUH-70xx / 71xx | Belize | Works, basic display driver (AMD driver experimental, off by default) |
-| Pro CUH-72xx, Slim CUH-21xx / 22xx | Baikal | Supported since v1.0.1, basic display driver (AMD driver experimental, off by default) |
+| Pro CUH-70xx / 71xx | Belize | Works, AMD driver works (experimental, off by default) |
+| Pro CUH-72xx | Baikal | Works, AMD driver works for two testers (experimental, off by default) |
+| Slim CUH-21xx / 22xx | Baikal | Supported since v1.0.1, basic display driver |
 | Slim CUH-20xx | Belize | Should work, basic display driver (few reports yet) |
+| Fat CUH-12xx | Belize | Works on a CUH-1216B (one report), basic display driver |
 | Fat CUH-10xx / 11xx | Aeolia | Not supported: its CPU has no AMD-V, which winFour's hypervisor needs ([#7](https://github.com/blue0x1/winFour/issues/7)) |
 
 Not yet:
