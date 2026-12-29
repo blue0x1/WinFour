@@ -1,0 +1,117 @@
+--- a/loader/hv.c
++++ b/loader/hv.c
+@@ -40,6 +40,7 @@
+ #define F_NO_DRAW   262144  /* v64: PS4, but the squares, the RAM-watch screen and their text are not drawn at all */
+ #define F_SPLIT_GPU 524288  /* v58: AMD GPU 00:01.0 shown as class 0380 (3D only); fake VGA 00:03.0 (1234:1111) owns the screen */
+ #define F_GPU_IH_OFF 1048576 /* dma-test3: switch the GPU interrupt ring Linux left running off (Windows Setup from the RAM disk only) */
++#define F_CRTC_GUARD 8388608 /* v1.0.3-test5: the AMD driver is on: bring the picture back after a GPU reset (crtc_guard), from the start */
+ #define F_WATCHDOG  131072  /* v54: Windows has not idled (HLT/MWAIT) for 10 s, 4+ min after start: NMI it (bug check 0x80 + crash dump) */
+ 
+ struct params {             /* stub.asm offset 0 */
+@@ -688,8 +689,27 @@
+  * Only handle that state on the split-display PS4 Pro. Leave boot and
+  * link loss alone. Mailbox 0x58 counts confirmed CRTC recoveries. */
+ static u32 crtc_fixes;
+-static u8 crtc_mode, crtc_armed, crtc_bad, crtc_pending, crtc_seen;
++static u8 crtc_mode, crtc_armed, crtc_bad, crtc_pending, crtc_seen, crtc_tries;
+ static u64 crtc_t, crtc_boot;
++static u64 crtc_mc;                     /* where the moved frame buffer is (GPU address), 0: not moved */
++
++/* the GPU's own power state: in D3 its registers must not be read */
++static int gpu_d0(void)
++{
++	static u32 pm;
++	if (!pm) {
++		pm = 1;
++		for (u32 p = pci_rd32(1, 0, 0x34) & 0xFC, n = 0; p && n < 16; n++) {
++			u32 h = pci_rd32(1, 0, p);
++			if ((h & 0xFF) == 1) {
++				pm = p;
++				break;
++			}
++			p = (h >> 8) & 0xFC;
++		}
++	}
++	return pm == 1 || !(pci_rd32(1, 0, pm + 4) & 3);
++}
+ 
+ /* Op 6: off, observe, or repair. No GPU access until explicitly enabled.
+  * 0x4c bits 27..31: supported, mode (2 bits), armed, reset observed. */
+@@ -701,7 +721,7 @@
+ 		crtc_bad = crtc_pending = 0;
+ 	crtc_t = now;
+ 	if (pci_rd32(1, 0, 0) != 0x99241002 || !(pci_rd32(1, 0, 4) & 2) ||
+-	    bar_of(1, 0, 5) != 0xE4800000UL)
++	    bar_of(1, 0, 5) != 0xE4800000UL || !gpu_d0())
+ 		goto invalid;
+ 	volatile u32 *g = (volatile u32 *)0xE4800000UL;
+ 	u32 be = g[0x1c51];
+@@ -712,14 +732,24 @@
+ 		goto invalid;
+ 	/* CONTROL bit 16 and BLANK_CONTROL bit 0 report the actual state. */
+ 	if ((clk >> 31) && (men & 1) && (ctl & 0x10001) == 0x10001 && !(blk & 0x101)) {
+-		if (crtc_pending)
++		if (crtc_pending) {
+ 			crtc_fixes++;
++			if (flags & F_CRTC_GUARD)
++				fb_text_s(24, "PICTURE REPAIRED", 0x0040E060, 3, 0x01000000);
++		}
+ 		crtc_armed = 1;
+-		crtc_bad = crtc_pending = 0;
++		crtc_bad = crtc_pending = crtc_tries = 0;
+ 		return;
+ 	}
+ 	if (crtc_pending)
+ 		crtc_pending--; /* allow up to two seconds for readback */
++	/* the first try may come while the driver is still resetting the GPU:
++	   again every 3 s, up to 10 times, also when only part of it took */
++	if (crtc_tries && crtc_tries < 10 && !crtc_pending && crtc_mode == 2 && (flags & F_CRTC_GUARD)) {
++		if (++crtc_bad >= 2)
++			goto repair;
++		return;
++	}
+ 	if (!crtc_armed || (clk >> 31) || (men & 1) || (ctl & 1) || !(blk & 0x100)) {
+ 		crtc_bad = 0;
+ 		return;
+@@ -730,6 +760,15 @@
+ 	crtc_seen = 1;
+ 	if (crtc_mode != 2)
+ 		return;
++repair:
++	crtc_bad = 0;
++	crtc_tries++;
++	if (crtc_mc) {                          /* the reset may have put the old frame buffer address back */
++		if (g[0x1A07] != (u32)(crtc_mc >> 32))
++			g[0x1A07] = (u32)(crtc_mc >> 32);
++		if (g[0x1A04] != (u32)crtc_mc)
++			g[0x1A04] = (u32)crtc_mc;
++	}
+ 	g[0x1b7c] = clk | 0x80000000u;
+ 	g[0x1bc2] = 1;
+ 	g[0x1b9c] = ctl | 1;
+@@ -2516,7 +2555,7 @@
+ 				return;
+ 			}
+ 			crtc_mode = mode;
+-			crtc_armed = crtc_bad = crtc_pending = crtc_seen = 0;
++			crtc_armed = crtc_bad = crtc_pending = crtc_seen = crtc_tries = 0;
+ 			hmx_done(mode);
+ 			return;
+ 		}
+@@ -4915,6 +4954,8 @@
+ 	wd_at = (u32)(p->flags >> 32);
+ 	tsc_hz = p->tsc_hz ? p->tsc_hz : PS4_TSC;
+ 	crtc_boot = rdtsc();
++	if ((flags & (F_CRTC_GUARD | F_SPLIT_GPU | F_NO_MARKS)) == (F_CRTC_GUARD | F_SPLIT_GPU))
++		crtc_mode = 2;
+ 	wf_setup();
+ 	p->stats = (u64)&st - (u64)p;
+ 	PC(0)->index = 0;
+@@ -5032,6 +5073,7 @@
+ 			g[0x1A07] = (u32)(mc >> 32);
+ 			g[0x1A04] = (u32)mc;
+ 			fb_moved = ram;
++			crtc_mc = mc;
+ 			fb_ms = ms;
+ 		} else
+ 			for (u64 i = 0; i < FV_SIZE >> 21; i++)

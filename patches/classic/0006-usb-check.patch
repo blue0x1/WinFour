@@ -1,0 +1,286 @@
+--- a/loader/hv.c
++++ b/loader/hv.c
+@@ -2107,6 +2107,7 @@
+ }
+ 
+ static void bar_update(void);
++static void usb_check_late(void);
+ 
+ static u32 cfg_read(u32 off, int w)
+ {
+@@ -2182,6 +2183,8 @@
+ 	}
+ 	if (vd && !(flags & F_BENCH_DISK) && o == 4 && (cfg_real_rd(4, 2) & 6) != 6)
+ 		cfg_real_wr(4, 2, cfg_real_rd(4, 2) | 6);       /* BAR2 is the drive we serve: decode and bus master stay on */
++	if (off == 4 && (v & 2))
++		usb_check_late();
+ 	if (msi_cap && off < msi_cap + 16 && off + w > msi_cap)
+ 		msi_sync();
+ }
+@@ -2780,6 +2783,219 @@
+ 	return m;
+ }
+ 
++/*
++ * v1.0.3-test4: on some starts a USB controller of 14.7 answers every read with
++ * all ones (Windows: USBXHCI 0x144/0x101C, no keyboard or mouse), while the HDD
++ * in the same function works. Checked here, before UEFI; a controller that
++ * answers is left alone. The steps, in order, until it answers:
++ *  1 the function awake (D0) and memory decode on
++ *  2 its line in the glue's address table, with the values of the PS4 Linux
++ *    driver (glue_set_region: function 7, BAR 0/2/4 -> 0xbf400000/600000/800000)
++ *  3 USB power on (ICC major 5 minor 0x10, as Linux's icc_usb_power_on)
++ *  4 USB power off and on again
++ */
++static u32 uc_seen, uc_step, uc_reg[2], uc_cmd, uc_pm, uc_icc, uc_late;
++static char uc_stage;       /* when: A first look, B before the BAR is sized, C after it */
++static int uc_dead(u32 i)
++{
++	u64 b = bar_of(0x14, 7, 2 * i);
++	return b && *(volatile u32 *)b == 0xFFFFFFFF;
++}
++
++static int uc_wait(u32 i, u32 ms)
++{
++	for (; ms && uc_dead(i); ms--)
++		udelay(1000);
++	return !uc_dead(i);
++}
++
++static void uc_awake(void)
++{
++	u32 c = pci_rd32(0x14, 7, 4), p = pci_rd32(0x14, 7, 0x34) & 0xFC;
++	uc_cmd = c & 0xFFFF;
++	for (int n = 0; p && n < 16; n++) {
++		u32 h = pci_rd32(0x14, 7, p);
++		if ((h & 0xFF) == 1) {
++			uc_pm = pci_rd32(0x14, 7, p + 4) & 0xFFFF;
++			if (uc_pm & 3) {
++				outl(0xCF8, 0x80000000u | 0x14 << 11 | 7 << 8 | (p + 4));
++				outw(0xCFC, (u16)(uc_pm & ~0x8003u));
++				udelay(20000);
++			}
++			break;
++		}
++		p = (h >> 8) & 0xFC;
++	}
++	if (!(c & 2)) {
++		outl(0xCF8, 0x80000000u | 0x14 << 11 | 7 << 8 | 4);
++		outw(0xCFC, (u16)(c | 2));
++	}
++}
++
++static void uc_region(u32 i)
++{
++	volatile u32 *r = (volatile u32 *)(glue + 0x1C8000 + 7 * 0x30 + 2 * i * 8);
++	u32 want = 0xbf400000 + i * 0x200000;
++	uc_reg[0] = r[0];
++	uc_reg[1] = r[1];
++	if (r[0] == 0x1fffff && r[1] == want && !r[2] && !r[3])
++		return;
++	r[0] = 0x1fffff;
++	r[1] = want;
++	r[2] = r[3] = 0;                /* the upper half of the 64-bit BAR */
++}
++
++/* one ICC message to the EMC and its answer: byte 2 of the answer, -1 none */
++static int uc_icc_cmd(u8 minor, int val)
++{
++	u64 spm = bar_of(0x14, 6, 5);
++	static u16 cookie = 0x5500;
++	if (!spm || !glue)
++		return -1;
++	volatile u8 *req = (volatile u8 *)(spm + 0x2C000), *ans = req + 0x800;
++	volatile u32 *st = (volatile u32 *)(glue + 0x184814), *bell = (volatile u32 *)(glue + 0x184804);
++	u8 m[0x20] = {0};
++	cookie++;
++	m[0] = 0x42;
++	m[1] = 5;
++	m[2] = minor;
++	m[6] = (u8)cookie;
++	m[7] = (u8)(cookie >> 8);
++	m[8] = 0x20;
++	m[12] = val > 0;
++	u16 sum = 0;
++	for (int i = 0; i < 0x20; i++)
++		sum += m[i];
++	m[10] = (u8)sum;
++	m[11] = (u8)(sum >> 8);
++	int sent = 0;
++	for (int ms = 0; ms < 1500; ms++, udelay(1000)) {
++		u32 s = *st;
++		if (s == 0xFFFFFFFF)
++			return -1;
++		if (s & 2)
++			*st = 2;
++		if (s & 1) {                    /* a message for us, or one Linux left */
++			*st = 1;
++			int ours = sent && *(volatile u32 *)(ans + 0x7F0) == 1 && ans[0] == 0x42 && ans[1] == 5 &&
++				   (ans[3] & 0x40) && (ans[6] | ans[7] << 8) == cookie, v = ans[12 + 2];
++			*(volatile u32 *)(ans + 0x7F0) = 0;
++			*(volatile u32 *)(ans + 0x7F4) = 1;
++			*bell = 2;
++			if (ours)
++				return v;
++		}
++		if (!sent && !*(volatile u32 *)(req + 0x7F0)) {
++			*(volatile u32 *)(req + 0x7F4) = 0;
++			for (int i = 0; i < 0x20; i++)
++				req[i] = m[i];
++			*(volatile u32 *)(req + 0x7F0) = 1;
++			__asm__ volatile("mfence" ::: "memory");
++			*bell = 1;
++			sent = 1;
++		}
++	}
++	return -1;
++}
++
++static void uc_hex(char *o, u32 v, int n)
++{
++	for (int i = 0; i < n; i++)
++		o[i] = "0123456789ABCDEF"[(v >> 4 * (n - 1 - i)) & 15];
++}
++
++static const char *uc_msg;
++static u32 uc_col, uc_secs;
++static void uc_draw(void)
++{
++	char b[] = "00 0 00000000 00000000 0000 0000 000000 A";
++	uc_hex(b, uc_seen, 2);
++	b[40] = uc_stage;
++	uc_hex(b + 3, uc_step, 1);
++	uc_hex(b + 5, uc_reg[0], 8);
++	uc_hex(b + 14, uc_reg[1], 8);
++	uc_hex(b + 23, uc_cmd, 4);
++	uc_hex(b + 28, uc_pm, 4);
++	uc_hex(b + 33, uc_icc, 6);
++	fb_text_s(860, uc_msg, uc_col, 5, 0x01000000);
++	if (uc_seen)
++		fb_text_s(930, b, 0x00FFFFFF, 4, 0x01000000);
++	udelay((u64)uc_secs * 1000000);
++}
++
++static void uc_show(const char *what, u32 colour, u32 secs)
++{
++	uc_msg = what;
++	uc_col = colour;
++	uc_secs = secs;
++	if (uc_stage == 'A')            /* B, C: the picture may be moving (Pro), hv_setup draws it after that */
++		uc_draw();
++}
++
++/* uc_seen: bit 0/2 controller 0/2 dead at the start, bits 4/6 still dead after the steps */
++static void usb_check(char stage)
++{
++	int aeolia = pci_rd32(0x14, 7, 0) == 0x90A4104D;
++	uc_stage = stage;
++	uc_seen = uc_step = uc_icc = 0;
++	for (u32 i = 0; i < 3; i++)
++		if ((i != 1 || aeolia) && uc_dead(i))
++			uc_seen |= 1u << i;
++	if (!uc_seen) {
++		uc_show("USB CHECK: OK", 0x0040E060, 3);
++		return;
++	}
++	u32 i = uc_seen & 1 ? 0 : uc_seen & 4 ? 2 : 1;
++	uc_show("USB IS OFF, REPAIRING", 0x00FFC040, 0);
++	uc_step = 1;
++	uc_awake();
++	if (!uc_wait(i, 100)) {
++		uc_step = 2;
++		for (u32 k = 0; k < 3; k++)
++			if (k != 1 || aeolia)
++				uc_region(2 - k);       /* controller 0 last: its values are shown */
++		if (!uc_wait(i, 100)) {
++			uc_step = 3;
++			uc_icc = (uc_icc_cmd(0x11, 0) & 0xFF) << 16;
++			uc_icc |= (uc_icc_cmd(0x10, 1) & 0xFF) << 8;
++			if (!uc_wait(i, 1000) && aeolia)
++				uc_step = 5;            /* fat PS4: the HDD is behind a USB bridge, never switch it off */
++			else if (uc_dead(i)) {
++				uc_step = 4;
++				uc_icc_cmd(0x10, 0);
++				udelay(500000);
++				uc_icc |= uc_icc_cmd(0x10, 1) & 0xFF;
++				if (!uc_wait(i, 2000))
++					uc_step = 5;
++			}
++		}
++	}
++	udelay(100000);
++	for (u32 k = 0; k < 3; k++)
++		if ((k != 1 || aeolia) && uc_dead(k))
++			uc_seen |= 16u << k;
++	if (!(uc_seen >> 4))
++		uc_show("USB WAS OFF, REPAIRED. TAKE A PHOTO", 0x0040E060, 10);
++	else if ((uc_seen & 0x50) != 0x50)
++		uc_show("USB PARTLY OFF, TRY ANOTHER PORT. TAKE A PHOTO", 0x00FFC040, 12);
++	else
++		uc_show("USB STILL OFF. TAKE A PHOTO", 0x00FF5050, 12);
++}
++
++/* it can also stop later: Windows turns the controller on (command register), so
++ * look again there. Only the quick steps: the HDMI keepalive owns the ICC mailbox. */
++static void usb_check_late(void)
++{
++	if ((flags & F_BENCH_USB) || !glue || !uc_dead(usb_ctl))
++		return;
++	uc_late++;
++	usb_misc |= 1u << 20;
++	uc_awake();
++	uc_region(usb_ctl);
++	if (uc_wait(usb_ctl, 20))
++		usb_misc |= 1u << 21;
++}
++
+ /* before UEFI: find the parts, glue MSIs masked, DMA stopped, our IOMMU table */
+ static void sb_prepare(void)
+ {
+@@ -2838,12 +3054,16 @@
+ 					boot_bars[f][i] = f < 8 ? pci_rd32(0x14, f, 0x10 + 4 * i) : pci_rd32(1, 0, 0x10 + 4 * i);
+ 			if (usb_dev >= 0) {
+ 				int aeolia = usb_id == 0x90A4104D;      /* Aeolia (90a4): BAR2 is controller 1; Belize (90cf): the HDD's AHCI */
++				if (glue && !(flags & F_NO_MARKS))
++					usb_check('A');
+ 				u32 c[3] = { xhci_connected(bar_of(0x14, 7, 0)), aeolia ? xhci_connected(bar_of(0x14, 7, 2)) : 0,
+ 					     xhci_connected(bar_of(0x14, 7, 4)) };
+ 				usb_boot_ports = (c[0] & 0x3FF) | (c[1] & 0x3FF) << 10 | (c[2] & 0x3FF) << 20 | (u32)aeolia << 31;
+ 				for (u32 i = 1; i < 3; i++)
+ 					if (bits(c[i]) > bits(c[usb_ctl]))
+ 						usb_ctl = i;    /* the keyboard and mouse are there */
++				if (!usb_ctl && (uc_seen & 0x50) == 0x10)
++					usb_ctl = 2;            /* controller 0 stays dead, controller 2 answers */
+ 				sb_quiet |= xhci_halt(bar_of(0x14, 7, 0)) << 24;        /* controller 0 */
+ 				sb_quiet |= xhci_halt(bar_of(0x14, 7, 4)) << 25;        /* controller 2 */
+ 				if (aeolia)
+@@ -2999,6 +3219,9 @@
+ {
+ 	if (usb_dev < 0)
+ 		return;
++	int ps4 = glue && !(flags & (F_NO_MARKS | F_BENCH_USB | F_KEEP_SB));
++	if (ps4 && uc_dead(usb_ctl) && !(uc_seen & 16u << usb_ctl))    /* stopped after the first look */
++		usb_check('B');
+ 	u32 bo = 0x10 + 8 * usb_ctl;
+ 	u32 lo = cfg_real_rd(bo, 4), hi = (lo & 4) ? cfg_real_rd(bo + 4, 4) : 0;
+ 	xbar = ((u64)hi << 32 | lo) & ~0xFUL;
+@@ -3012,6 +3235,8 @@
+ 	bar_size = ~(cfg_real_rd(bo, 4) & ~0xFu) + 1;
+ 	cfg_real_wr(bo, 4, lo);
+ 	cfg_real_wr(4, 2, cmd);
++	if (ps4 && uc_dead(usb_ctl))
++		usb_check('C');
+ 	usb_guest_mem = cmd & 2;
+ 	bar_fl = lo & 0xF;
+ 	bar_sh[0] = lo;
+@@ -4883,7 +5108,9 @@
+ 		char t[48] = "hv: fb moved, memsize ";
+ 		hex_s(t + 22, fb_ms, 4); t[26] = '\n'; t[27] = 0;
+ 		dputs(t);
+-	}
++	}	if (uc_stage > 'A')
++		uc_draw();
++
+ 	u16 cs;
+ 	__asm__ volatile("mov %%cs, %0" : "=r"(cs));
+ 	for (int v = 0; v < 256; v++)

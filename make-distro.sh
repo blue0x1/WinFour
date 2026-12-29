@@ -32,6 +32,8 @@ mv "$R/usr/lib/ps4-windows/ps4-uefi-boot" "$R/usr/lib/ps4-windows/ps4-uefi-boot-
 cp "$CL/loader/stub.bin" "$CL/loader/ps4-uefi-boot" "$R/usr/lib/ps4-windows/"
 # fat PS4s (GPU 1002:9920) get v1.0.0's hypervisor plus loader/fat/hv-fat.patch:
 # when AMD-V is missing it stops with a coloured bar and a reason on the screen
+# (without the USB check and the picture repair, which are for the PS4 Pro)
+for p in 0007-picture-repair 0006-usb-check; do patch -s -R -d "$CL" -p1 < patches/classic/$p.patch; done
 patch -s -d "$CL" -p1 < loader/fat/hv-fat.patch
 make -s -C "$CL/loader" stub.bin
 cp "$CL/loader/stub.bin" "$R/usr/lib/ps4-windows/stub-fat.bin"
@@ -49,7 +51,7 @@ chmod 0755 "$R/usr/lib/ps4-windows/wim/"*
 # GPU driver is made on the PS4 from the user's AMD download with 7-Zip (the
 # build PC's own, with its libraries), our patch (ps4-binpatch) and INF edit.
 mkdir -p "$R/usr/lib/ps4-windows/amd" "$R/usr/lib/ps4-windows/7z"
-cp distro/amd/install.ps1 distro/amd/SetupComplete.cmd distro/amd/inf.awk distro/amd/reg.txt \
+cp distro/amd/winfour-fix.* distro/amd/fix-amd-driver.* distro/amd/install.ps1 distro/amd/SetupComplete.cmd distro/amd/inf.awk distro/amd/reg.txt \
    distro/amd/amdkmdag.ps4patch distro/amd/amdkmdag-pro.ps4patch distro/amd/atidxx64-pro.ps4patch \
    distro/amd/atidxx32-pro.ps4patch tools/devrestart/devrestart.exe gpu-driver/ps4gpu-test.cer "$R/usr/lib/ps4-windows/amd/"
 gcc -O2 -Wall -static -o "$R/usr/lib/ps4-windows/ps4-binpatch" tools/binpatch/ps4-binpatch.c

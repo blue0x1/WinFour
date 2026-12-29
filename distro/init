@@ -379,6 +379,7 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -n "$AMD_SW" ]; then
                 fi
                 if [ "$AMD_SW" = on ] && [ "$(cat /sys/bus/pci/devices/0000:00:01.0/device 2>/dev/null)" = 0x9924 ]; then
                     amd_update "$D"
+                    log "AMD driver files: $(for e in $AMD_PRO_MD5; do f="${e%%:*}"; [ "$(md5sum < "$D/$f" 2>/dev/null | cut -c1-32)" = "${e#*:}" ] && echo "$f ok" || echo "$f WRONG"; done | tr '\n' ' ')"
                 fi
             done
             # a test task from before v1.0.1 (ps4-amd-late) turned the GPU on at
@@ -452,24 +453,42 @@ stage_ps4_files() {
     touch "$W/staged"; sync
     log "C:\\ps4: staged for the end of Windows setup"
 }
-# Windows' crash data to /user/home/winfour-logs/ on every boot that mounts
-# its disk: minidumps, live kernel reports (driver timeouts), the System event
-# log and State.ini, so a crash can be read over FTP without Shift+F10.
+# Windows' crash data in a folder on Windows' desktop (winfour-logs), when the AMD
+# driver is being tried (windows-amd-on.txt or windows-amd-off.txt): the newest
+# minidumps and live kernel reports (driver timeouts), the System event log and
+# this start's log. Only with Windows' disk mounted read-write. The PS4's own drive
+# is mounted read-only here, so /user/home cannot take them.
 copy_win_logs() {
-    L=/mnt/ps4/home/winfour-logs
-    mkdir -p "$L" 2>/dev/null || return
+    [ -f /mnt/ps4/home/windows-amd-on.txt ] || [ -f /mnt/ps4/home/windows-amd-off.txt ] || return
+    pd="$(ci /mnt/win Users Public Desktop)" || return
+    [ "$(df -k /mnt/win | awk 'NR == 2 {print $4}')" -gt 524288 ] || { log "winfour-logs: less than 512 MB free"; return; }
+    L="$pd/winfour-logs"
+    # Windows' public desktop folder is hidden, and ntfs3 gives a new folder its
+    # parent's attributes: made in C:\ and moved there, it stays visible (one left
+    # hidden by an earlier test build is replaced, its files are kept).
+    N=/mnt/win/winfour-logs.new
+    mkdir -p "$N" 2>/dev/null || { log "winfour-logs: cannot write to Windows' disk"; return; }
+    [ -d "$L" ] && { find "$L" -mindepth 1 -maxdepth 1 -exec mv -f {} "$N/" \; ; rmdir "$L" 2>>"$LOG"; }
+    [ ! -e "$L" ] && mv "$N" "$L" 2>>"$LOG" || { log "winfour-logs: could not be put on the desktop"; [ -d "$N" ] && L="$N"; }
     for d in "Windows Minidump" "Windows LiveKernelReports WATCHDOG" "Windows LiveKernelReports"; do
         src="$(ci /mnt/win $d)" || continue
-        for f in "$src"/*.dmp "$src"/*.DMP; do
-            [ -f "$f" ] && [ "$(stat -c %s "$f")" -lt 67108864 ] && [ ! -f "$L/${f##*/}" ] && cp "$f" "$L/" && log "winfour-logs: ${f##*/}"
+        # (all of them in the log: one of 16 MB or more is not copied)
+        log "crash files in $d:"
+        ls -lt "$src" 2>/dev/null | grep -i '\.dmp$' | head -n 20 >> "$LOG"
+        ls -t "$src" 2>/dev/null | grep -i '\.dmp$' | head -n 8 | while read -r f; do
+            [ "$(stat -c %s "$src/$f")" -lt 16777216 ] && [ ! -f "$L/$f" ] && cp "$src/$f" "$L/" && log "winfour-logs: $f"
         done
     done
-    f="$(ci /mnt/win Windows System32 winevt Logs System.evtx)" && cp "$f" "$L/System.evtx"
-    f="$(ci /mnt/win Windows Setup State State.ini)" && cp "$f" "$L/State.ini"
-    for f in "Windows Panther UnattendGC setupact.log" "Windows Panther UnattendGC setuperr.log" "ps4 install.log"; do
-        g="$(ci /mnt/win $f)" && cp "$g" "$L/$(echo $f | tr ' ' '_')"
-    done
-    sync
+    f="$(ci /mnt/win Windows System32 winevt Logs System.evtx)" && ls -l "$f" >> "$LOG" && cp "$f" "$L/System.evtx"
+    f="$(ci /mnt/win ps4 install.log)" && cp "$f" "$L/install.log"
+    rm -f "$L/save-crash-files.cmd"          # (its job is in winfour-fix.cmd now)
+    mkdir -p /mnt/win/ps4 && cp "$LIB/amd/winfour-fix.ps1" "$LIB/amd/reg.txt" /mnt/win/ps4/ && cp "$LIB/amd/winfour-fix.cmd" "$L/"
+    if f="$(ci /mnt/win ps4 amd U0382934.inf)"; then
+        cp "$LIB/amd/install.ps1" "$LIB/amd/fix-amd-driver.ps1" "$(ci /mnt/win ps4)/" && cp "$LIB/amd/fix-amd-driver.cmd" "$L/"
+        grep -q 'DEV_9924&REV_11' "$f" && log "AMD driver setup file is v1.0.0's (REV_11 only): fix-amd-driver.cmd corrects it"
+    fi
+    cp "$LOG" "$L/start-$(date +%Y%m%d-%H%M%S).log"
+    ls -t "$L" | grep '^start-.*\.log$' | tail -n +7 | while read -r f; do rm -f "$L/$f"; done
 }
 # Windows' own setup (after Setup's restart: "Getting devices ready", the
 # first-start screens) still runs from its disk. Until it is finished,
@@ -495,7 +514,6 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && { [ ! -f "$STATE/setup-done" ] || [ -n "$
             *) [ -n "$(ci /mnt/win Windows System32)" ] && WIN_IN_SETUP=1 ;;
         esac
         il="$(ci /mnt/win ps4 install.log)" && { echo "--- C:\ps4\install.log"; tr -d '\r' < "$il"; } >> "$LOG"
-        copy_win_logs
         { [ -n "$WIN_IN_SETUP" ] || [ -n "$DRV" ]; } && [ -z "$(ci /mnt/win ps4 staged)" ] && stage_ps4_files
         umount /mnt/win 2>>"$LOG"
     fi
@@ -522,6 +540,9 @@ if [ -n "$loop" ] && [ -f "$DISK" ] && [ -f "$STATE/setup-done" ] \
               echo 'powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >nul'
               echo 'powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >nul'
               echo 'powercfg /setactive SCHEME_CURRENT >nul'
+              # The screen and Windows stay on: after 10 idle minutes the screen's
+              # power-off lost the keyboard and mouse (#26)
+              for t in monitor standby; do for p in ac dc; do echo "powercfg /change $t-timeout-$p 0 >nul"; done; done
             } | sed 's/$/\r/' > "$SU/ps4-usbpower.cmd" && log "USB selective suspend off at sign-in: $SU"
         fi
         if [ -n "$SU" ] && [ ! -f /mnt/ps4/home/windows-effects.txt ]; then
@@ -642,6 +663,11 @@ if [ "$GPUID" = 0x9920 ] && [ -f "$LIB/stub-fat.bin" ]; then
     HVBIN=stub-fat.bin
     HV_FLAGS=$(( HV_FLAGS & ~262144 ))
 fi
+# test5: with the AMD driver on, the picture went black when Windows reset the
+# graphics chip (it stops the picture output, Windows itself goes on): the
+# hypervisor turns the output on again (F_CRTC_GUARD). PS4 Pro only.
+[ "$AMD_SW" = on ] && [ "$GPUID" = 0x9924 ] && [ "$HVBIN" = stub.bin ] && [ -z "$ramdisk" ] && [ -z "$WIN_IN_SETUP" ] \
+    && HV_FLAGS=$(( HV_FLAGS | 8388608 )) && log "picture repair after a graphics reset: on"
 log "southbridge glue $(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null): $HVBIN, $BOOT"
 SVM=no; grep -qw svm /proc/cpuinfo 2>/dev/null && SVM=yes
 screen "Starting Windows... GPU ${GPUID#0x}, SB $(cat /sys/bus/pci/devices/0000:00:14.4/device 2>/dev/null | sed s/^0x//), AMD-V $SVM, flags $HV_FLAGS"
