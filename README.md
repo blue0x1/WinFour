@@ -84,6 +84,8 @@ By Chokri Hammedi ([blue0x1](https://github.com/blue0x1)).
 
 If winFour is useful to you, you can support the project with Bitcoin:
 
+<img src="images/btc-qr.png" alt="Bitcoin QR code" width="160">
+
 BTC: `bc1qurykr6wjwsajpatrsyhmvutz3xy526jumncm4l`
 
 ## License
